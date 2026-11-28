@@ -1,9 +1,10 @@
 package com.hcl.domino.admin;
 
-import java.time.temporal.TemporalAccessor;
-import java.util.Collection;
 import com.hcl.domino.misc.INumberEnum;
 import com.hcl.domino.misc.NotesConstants;
+import java.time.temporal.TemporalAccessor;
+import java.util.Collection;
+import java.util.Map;
 
 public interface ServerStatistics {
   enum Flag implements INumberEnum<Short> {
@@ -80,4 +81,14 @@ public interface ServerStatistics {
    * @param statName the name of the statistic
    */
   void deleteStatistic(String facility, String statName);
+
+    /**
+     * Retrieves the statistics for a given server, facility and stat names.
+     *
+     * @param server the name of the server
+     * @param facility the name of the facility
+     * @param statName the name of the statistic
+     * @return a {@code Map} containing the statistic names and their corresponding values
+     */
+  Map<String, String> fetchFromServer(String server, String facility, String statName);
 }
