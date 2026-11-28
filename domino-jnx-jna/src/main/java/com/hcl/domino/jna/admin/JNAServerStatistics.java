@@ -120,7 +120,7 @@ public class JNAServerStatistics implements ServerStatistics {
   }
 
   /**
-   * Parses "name\tvalue\n" records into "name=value" strings; package-private so it can be unit-tested without Domino.
+   * Parses "name\tvalue\n" records into a map of strings; package-private so it can be unit-tested without Domino.
    *
    * @param text the text to parse
    * @return a map of statistic names and values

@@ -82,13 +82,14 @@ public interface ServerStatistics {
    */
   void deleteStatistic(String facility, String statName);
 
-    /**
-     * Retrieves the statistics for a given server, facility and stat names.
-     *
-     * @param server the name of the server
-     * @param facility the name of the facility
-     * @param statName the name of the statistic
-     * @return a {@code Map} containing the statistic names and their corresponding values
-     */
+  /**
+   * Retrieves the statistics for a given server, facility and stat names.
+   *
+   * @param server the name of the server
+   * @param facility the name of the facility
+   * @param statName the name of the statistic
+   * @return a {@code Map} containing the statistic names and their corresponding values
+   * @since 1.57.0
+   */
   Map<String, String> fetchFromServer(String server, String facility, String statName);
 }
