@@ -286,7 +286,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
 
     if (!m_builderNamesList.isEmpty()) {
       // special case where the full usernameslist is already provided
-      namesList = NotesNamingUtils.writeNewNamesList(this, m_builderNamesList);
+      namesList = NotesNamingUtils.writeNewNamesList(this, m_builderNamesList.toArray(new String[m_builderNamesList.size()]));
     } else {
       namesList = NotesNamingUtils.buildNamesList(this, server, getEffectiveUserName());
     }
@@ -1356,7 +1356,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
       if (!phList.isNull()) {
         List<String> clusterInfo =
             LockUtil.lockHandle(phList, hList -> Mem.OSLockObject(hList, ptr -> {
-              List<Object> decoded = ItemDecoder.decodeTextListValue(ptr, false);
+              List<Object> decoded = ItemDecoder.decodeTextListValue(ptr, false, 0);
               return decoded.stream().map(String::valueOf).collect(Collectors.toList());
             }));
         clusterName = Optional.of(clusterInfo.get(0));

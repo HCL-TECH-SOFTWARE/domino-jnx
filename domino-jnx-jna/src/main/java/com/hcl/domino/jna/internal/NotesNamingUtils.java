@@ -17,14 +17,13 @@
 package com.hcl.domino.jna.internal;
 
 import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,8 +34,6 @@ import com.hcl.domino.commons.data.types.StatusImpl;
 import com.hcl.domino.commons.data.types.TypedConstants;
 import com.hcl.domino.commons.gc.IAPIObject;
 import com.hcl.domino.commons.util.PlatformUtils;
-import com.hcl.domino.commons.util.ReverseStringTokenizer;
-import com.hcl.domino.commons.util.StringTokenizerExt;
 import com.hcl.domino.jna.data.JNAUserNamesList;
 import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.capi.NotesCAPI;
@@ -64,11 +61,11 @@ public class NotesNamingUtils {
 	 */
 	private static final Object BUILDNAMESLIST_LOCK = new Object();
 	
-	private static Map<String, String> m_nameAbbrCache = Collections.synchronizedMap(new LinkedHashMap<String, String>(16,0.75f, true) {
+	private static Map<Integer, String> m_nameAbbrCache = Collections.synchronizedMap(new LinkedHashMap<Integer, String>(16,0.75f, true) {
 		private static final long serialVersionUID = -5818239831757810895L;
 
 		@Override
-		protected boolean removeEldestEntry (Map.Entry<String,String> eldest) {
+		protected boolean removeEldestEntry (Map.Entry<Integer,String> eldest) {
 			if (size() > MAX_STRINGCACHE_SIZE) {
 				return true;
 			}
@@ -77,11 +74,11 @@ public class NotesNamingUtils {
 			}
 		}
 	});
-	private static Map<String, String> m_nameCanonicalCache = Collections.synchronizedMap(new LinkedHashMap<String, String>(16,0.75f, true) {
+	private static Map<Integer, String> m_nameCanonicalCache = Collections.synchronizedMap(new LinkedHashMap<Integer, String>(16,0.75f, true) {
 		private static final long serialVersionUID = -5818239831757810895L;
 
 		@Override
-		protected boolean removeEldestEntry (Map.Entry<String,String> eldest) {
+		protected boolean removeEldestEntry (Map.Entry<Integer,String> eldest) {
 			if (size() > MAX_STRINGCACHE_SIZE) {
 				return true;
 			}
@@ -122,6 +119,23 @@ public class NotesNamingUtils {
 		}
 		return namesCanonical;
 	}
+
+    /**
+     * This function converts a list of distinguished names in abbreviated format to canonical format.
+     * A fully distinguished name is in canonical format - it contains all possible naming components.
+     * The abbreviated format of a distinguished name removes the labels from the naming components.
+     * 
+     * @param names list of names
+     * @return list of names in canonical format
+     */
+    public static String[] toCanonicalNamesArray(Collection<String> names) {
+        if (names==null) {
+            return null;
+        }
+        
+        List<String> namesList = toCanonicalNames(names);
+        return namesList.toArray(new String[namesList.size()]);
+    }
 	
 	/**
 	 * This function converts a distinguished name in abbreviated format to canonical format.
@@ -140,25 +154,26 @@ public class NotesNamingUtils {
         return name;
       }
 
-      String cacheKey =
-          name + ((templateName != null && templateName.length() > 0) ? ("|" + templateName) : ""); //$NON-NLS-1$ //$NON-NLS-2$
+      final Integer cacheKey;
+      final Memory templateNameMem;
+      if(JNXStringUtil.isNotEmpty(templateName)) {
+        cacheKey = System.identityHashCode((name + '|' + templateName).intern());
+        templateNameMem = NotesStringUtils.toLMBCS(templateName, true);
+      } else {
+        cacheKey = System.identityHashCode(name.intern());
+        templateNameMem = null;
+      }
       String abbrName = m_nameCanonicalCache.get(cacheKey);
       if (abbrName != null) {
         return abbrName;
       }
-
-      Memory templateNameMem =
-          templateName == null ? null : NotesStringUtils.toLMBCS(templateName, true); // used when
-                                                                                      // abbrName is
-                                                                                      // only a
-                                                                                      // common name
-      Memory inNameMem = NotesStringUtils.toLMBCS(name, true);
-      WordByReference outLength = new WordByReference();
-
-      ByteBuffer outNameMem = ThreadBuffers.BUFFER_USERNAME.get();
+      
+      final Memory inNameMem = NotesStringUtils.toLMBCS(name, true);
+      final WordByReference outLength = ThreadBuffers.WORD_BY_REFERENCE.get();
+      final ByteBuffer outNameMem = ThreadBuffers.BUFFER_USERNAME.get();
       NotesCAPI.get().DNCanonicalize(0, templateNameMem, inNameMem, outNameMem, TypedConstants.MAXUSERNAME, outLength).orElseThrow();
 
-      String sOutName = NotesStringUtils.fromLMBCS(outNameMem, outLength.getValue());
+      final String sOutName = NotesStringUtils.fromLMBCS(outNameMem, outLength.getValue());
 
       m_nameCanonicalCache.put(cacheKey, sOutName);
 
@@ -182,13 +197,13 @@ public class NotesNamingUtils {
 		}
 		
 		final String cacheKey = name;
-		String abbrName = m_nameAbbrCache.get(cacheKey);
+		String abbrName = m_nameAbbrCache.get(System.identityHashCode(cacheKey.intern()));
 		
 		if (abbrName==null) {
-			StringTokenizerExt st=new StringTokenizerExt(name, "/"); //$NON-NLS-1$
+		  List<String> st = new ArrayList<>();
+		  JNXStringUtil.splitString(name, '/', true, st);
 			StringBuilder sb=new StringBuilder(name.length());
-			while (st.hasMoreTokens()) {
-				String currToken=st.nextToken();
+			for(final String currToken : st) {
 				int iPos = currToken.indexOf("="); //$NON-NLS-1$
 				if (sb.length()>0) {
 					sb.append("/"); //$NON-NLS-1$
@@ -203,7 +218,7 @@ public class NotesNamingUtils {
 			}
 			
 			abbrName = sb.toString();
-			m_nameAbbrCache.put(cacheKey, abbrName);
+			m_nameAbbrCache.put(System.identityHashCode(cacheKey.intern()), abbrName);
 		}
 
 		return abbrName;
@@ -300,19 +315,24 @@ public class NotesNamingUtils {
 		String nameAbbr = toAbbreviatedName(name);
 		String wildcardAbbr = toAbbreviatedName(wildcard);
 		
-		ReverseStringTokenizer nameSt = new ReverseStringTokenizer(nameAbbr, "/"); //$NON-NLS-1$
-		ReverseStringTokenizer wildcardSt = new ReverseStringTokenizer(wildcardAbbr, "/"); //$NON-NLS-1$
+		List<String> nameSt = new ArrayList<>();
+		JNXStringUtil.splitString(nameAbbr, '/', true, nameSt);
+		Collections.reverse(nameSt);
 		
-		while (nameSt.hasMoreTokens()) {
-			String currNameToken = nameSt.nextToken();
+		List<String> wildcards = new ArrayList<>();
+		JNXStringUtil.splitString(wildcardAbbr, '/', true, wildcards);
+		Collections.reverse(wildcards);
+		Iterator<String> wildcardSt = wildcards.iterator();
+		
+		for(final String currNameToken : nameSt) {
 			
-			if (!wildcardSt.hasMoreTokens()) {
+			if (!wildcardSt.hasNext()) {
 				return false;
 			}
 			else {
-				String currWildcardToken = wildcardSt.nextToken();
+				String currWildcardToken = wildcardSt.next();
 				if ("*".equals(currWildcardToken)) { //$NON-NLS-1$
-					if (wildcardSt.hasMoreTokens()) {
+					if (wildcardSt.hasNext()) {
 						throw new IllegalArgumentException("The wildcard * can only be the leftmost part of the wildcard pattern");
 					}
 					
@@ -346,7 +366,7 @@ public class NotesNamingUtils {
 
       String cacheKey =
           name + ((templateName != null && templateName.length() > 0) ? ("|" + templateName) : ""); //$NON-NLS-1$ //$NON-NLS-2$
-      String abbrName = m_nameAbbrCache.get(cacheKey);
+      String abbrName = m_nameAbbrCache.get(System.identityHashCode(cacheKey.intern()));
       if (abbrName != null) {
         return abbrName;
       }
@@ -361,145 +381,12 @@ public class NotesNamingUtils {
 
       NotesCAPI.get().DNAbbreviate(0, templateNameMem, inNameMem, outNameMem, TypedConstants.MAXUSERNAME, outLength).orElseThrow();
 
-      String sOutName = NotesStringUtils.fromLMBCS(outNameMem, outLength.getValue() & 0xffff);
+      String sOutName = NotesStringUtils.fromLMBCS(outNameMem, outLength.getValue());
 
-      m_nameAbbrCache.put(cacheKey, sOutName);
+      m_nameAbbrCache.put(System.identityHashCode(cacheKey.intern()), sOutName);
 
       return sOutName;
     }
-
-	/**
-	 * Writes the specified names list in null terminated LMBCS strings to a {@link ByteArrayOutputStream}
-	 * 
-	 * @param names names to write
-	 * @param bOut target output stream
-	 */
-	private static void storeAsUserNamesList(List<String> names, ByteArrayOutputStream bOut) {
-		//convert to canonical format
-		List<String> namesCanonical = new ArrayList<>(names.size());
-		for (int i=0; i<names.size(); i++) {
-			namesCanonical.add(toCanonicalName(names.get(i)));
-		}
-		
-		for (int i=0; i<namesCanonical.size(); i++) {
-			String currName = namesCanonical.get(i);
-			Memory currNameLMBCS = NotesStringUtils.toLMBCS(currName, true);
-			
-			try {
-				bOut.write(currNameLMBCS.getByteArray(0, (int) currNameLMBCS.size()));
-			} catch (IOException e) {
-				throw new DominoException(StatusImpl.NOERROR, "Error writing to ByteArrayOutputStream");
-			}
-		}
-	}
-	
-	/**
-	 * Allocates memory in the Notes memory pool and writes a NAMES_LIST data structure with
-	 * the specified names. The names are automatically converted to canonical format.
-	 * 
-	 * @param names names for names list, similar to result of @UserNamesList formula, e.g. usernames, wildcards, groups and roles; either abbreviated or canonical
-	 * @return memory handle to NAMES_LIST
-	 */
-	private static DHANDLE b32_writeUserNamesList(List<String> names) {
-		ByteArrayOutputStream bOut = new ByteArrayOutputStream();
-		storeAsUserNamesList(names, bOut);
-		
-		if (PlatformUtils.is64Bit()) {
-			throw new IllegalStateException("Only supported for 32 bit");
-		}
-		
-		Memory namesListMem;
-		if (PlatformUtils.isWindows()) {
-			namesListMem = new Memory(JNANotesConstants.winNamesListHeaderSize32);
-			WinNotesNamesListHeader32Struct namesListHeader = WinNotesNamesListHeader32Struct.newInstance(namesListMem);
-			namesListHeader.NumNames = (short) (names.size() & 0xffff);
-			namesListHeader.write();
-		}
-		else {
-			namesListMem = new Memory(JNANotesConstants.namesListHeaderSize32);
-			NotesNamesListHeader32Struct namesListHeader = NotesNamesListHeader32Struct.newInstance(namesListMem);
-			namesListHeader.NumNames = (short) (names.size() & 0xffff);
-			namesListHeader.write();
-		}
-		
-		DHANDLE.ByReference retHandle = DHANDLE.newInstanceByReference();
-		Mem.OSMemAlloc((short) 0, JNANotesConstants.namesListHeaderSize32 + bOut.size(), retHandle);
-		
-		//write the data
-		LockUtil.lockHandle(retHandle, (handleByVal) -> {
-			Pointer ptr = Mem.OSLockObject(handleByVal);
-			try {
-				byte[] namesListByteArr = namesListMem.getByteArray(0, (int) namesListMem.size());
-				ptr.write(0, namesListByteArr, 0, namesListByteArr.length);
-				
-				byte[] namesDataArr = bOut.toByteArray();
-				ptr.write(namesListByteArr.length, namesDataArr, 0, namesDataArr.length);
-			}
-			finally {
-				Mem.OSUnlockObject(handleByVal);
-			}
-			return 0;
-		});
-
-		return retHandle;
-	}
-
-	/**
-	 * Allocates memory in the Notes memory pool and writes a NAMES_LIST data structure with
-	 * the specified names. The names are automatically converted to canonical format.
-	 * 
-	 * @param names names for names list, similar to result of @UserNamesList formula, e.g. usernames, wildcards, groups and roles; either abbreviated or canonical
-	 * @return memory handle to NAMES_LIST
-	 */
-	private static DHANDLE b64_writeUserNamesList(List<String> names) {
-		ByteArrayOutputStream bOut = new ByteArrayOutputStream();
-		storeAsUserNamesList(names, bOut);
-		
-		if (!PlatformUtils.is64Bit()) {
-			throw new IllegalStateException("Only supported for 64 bit");
-		}
-		
-		Memory namesListMem;
-		if (PlatformUtils.isWindows()) {
-			namesListMem = new Memory(JNANotesConstants.winNamesListHeaderSize64);
-			WinNotesNamesListHeader64Struct namesListHeader = WinNotesNamesListHeader64Struct.newInstance(namesListMem);
-			namesListHeader.NumNames = (short) (names.size() & 0xffff);
-			namesListHeader.write();
-		}
-		else if (PlatformUtils.isMac()) {
-			namesListMem = new Memory(JNANotesConstants.macNamesListHeaderSize64);
-			MacNotesNamesListHeader64Struct namesListHeader = MacNotesNamesListHeader64Struct.newInstance(namesListMem);
-			namesListHeader.NumNames = (short) (names.size() & 0xffff);
-			namesListHeader.write();
-		}
-		else {
-			namesListMem = new Memory(JNANotesConstants.linuxNamesListHeaderSize64);
-			LinuxNotesNamesListHeader64Struct namesListHeader = LinuxNotesNamesListHeader64Struct.newInstance(namesListMem);
-			namesListHeader.NumNames = (short) (names.size() & 0xffff);
-			namesListHeader.write();
-		}
-
-		DHANDLE.ByReference retHandle = DHANDLE.newInstanceByReference();
-		Mem.OSMemAlloc((short) 0, (int) namesListMem.size() + bOut.size(), retHandle);
-		
-		//write the data
-		LockUtil.lockHandle(retHandle, (handleByVal) -> {
-			Pointer ptr = Mem.OSLockObject(handleByVal);
-			try {
-				byte[] namesListByteArr = namesListMem.getByteArray(0, (int) namesListMem.size());
-				ptr.write(0, namesListByteArr, 0, namesListByteArr.length);
-				
-				byte[] namesDataArr = bOut.toByteArray();
-				ptr.write(namesListByteArr.length, namesDataArr, 0, namesDataArr.length);
-			}
-			finally {
-				Mem.OSUnlockObject(handleByVal);
-			}
-			return 0;
-		});
-		
-		return retHandle;
-	}
 
 	/**
 	 * Programatically creates a {@link JNAUserNamesList}
@@ -508,18 +395,54 @@ public class NotesNamingUtils {
 	 * @param names names for names list, similar to result of @UserNamesList formula, e.g. usernames, wildcards, groups and roles; either abbreviated or canonical
 	 * @return names list
 	 */
-	public static JNAUserNamesList writeNewNamesList(IAPIObject<?> parentObj, List<String> names) {
-		if (PlatformUtils.is64Bit()) {
-			DHANDLE handle64 = b64_writeUserNamesList(names);
-			JNAUserNamesList namesList = new JNAUserNamesList(parentObj, handle64);
-			return namesList;
-		}
-		else {
-			DHANDLE handle32 = b32_writeUserNamesList(names);
-			JNAUserNamesList namesList = new JNAUserNamesList(parentObj, handle32);
-			return namesList;
-		}
-	}
+    public static JNAUserNamesList writeNewNamesList(IAPIObject<?> parentObj, String[] names) {
+      int nameCount = names.length;
+      
+      int structSize;
+      if (PlatformUtils.isWindows()) {
+        structSize = JNANotesConstants.winNamesListHeaderSize64;
+      } else if (PlatformUtils.isMac()) {
+        structSize = JNANotesConstants.macNamesListHeaderSize64;
+      } else {
+        structSize = JNANotesConstants.linuxNamesListHeaderSize64;
+      }
+      
+      // convert to canonical format
+      byte[][] nameData = new byte[nameCount][];
+      String[] namesCanonical = new String[nameCount];
+      for (int i = 0; i < nameCount; i++) {
+        namesCanonical[i] = toCanonicalName(names[i]);
+      }
+      
+      int nameDataSize = 0;
+      for (int i = 0; i < nameCount; i++) {
+        String currName = namesCanonical[i];
+        Memory currNameLMBCS = NotesStringUtils.toLMBCS(currName, true);
+      
+        byte[] name1 = currNameLMBCS.getByteArray(0, (int) currNameLMBCS.size());
+        nameData[i] = name1;
+        nameDataSize += name1.length;
+      }
+      
+      DHANDLE.ByReference retHandle = DHANDLE.newInstanceByReference();
+      Mem.OSMemAlloc((short) 0, structSize + nameDataSize, retHandle);
+      
+      // write the data
+      LockUtil.lockHandle(retHandle, (handleByVal) ->
+        Mem.OSLockObject(handleByVal, ptr -> {
+          // All the structure variants start with WORD NumNames
+          ptr.setShort(0, (short) nameCount);
+
+          int offset = structSize;
+          for (byte[] name : nameData) {
+            ptr.write(offset, name, 0, name.length);
+            offset += name.length;
+          }
+          return null;
+        })
+      );
+      return new JNAUserNamesList(parentObj, retHandle);
+    }
 	
 	/**
 	 * Computes a {@link JNAUserNamesList} structure with all name variants, wildcards and groups for
@@ -713,103 +636,74 @@ public class NotesNamingUtils {
 	 * @param namesList names list
 	 * @param privileges new privileges
 	 */
-	public static void setPrivileges(JNAUserNamesList namesList, EnumSet<Privileges> privileges) {
-		int bitMask = 0;
-		for (Privileges currPrivilege : Privileges.values()) {
-			if (privileges.contains(currPrivilege)) {
-				bitMask = bitMask | currPrivilege.getValue();
-			}
-		}
-		
-		short bitMaskAsShort = (short) (bitMask & 0xffff);
+    public static void setPrivileges(JNAUserNamesList namesList, EnumSet<Privileges> privileges) {
+      int bitMask = 0;
+      for (Privileges currPrivilege : Privileges.values()) {
+        if (privileges.contains(currPrivilege)) {
+          bitMask = bitMask | currPrivilege.getValue();
+        }
+      }
 
-		/*Use different header implementations based on architecture, because we have
-		//different alignments and data types:
+      short bitMaskAsShort = (short) (bitMask & 0xffff);
 
-		typedef struct {
-			WORD		NumNames;
-			LICENSEID	License;
-											
+      /*
+       * Use different header implementations based on architecture, because we have
+       * //different alignments and data types:
+       * typedef struct {
+       * WORD NumNames;
+       * LICENSEID License;
+       * #if defined(UNIX) || defined(OS2_2x) || defined(W32)
+       * DWORD Authenticated;
+       * #else
+       * WORD Authenticated;
+       * #endif
+       * } NAMES_LIST;
+       */
 
-			#if defined(UNIX) || defined(OS2_2x) || defined(W32)
-			DWORD		Authenticated;
-			#else							
-			WORD		Authenticated;
-			#endif
-			} NAMES_LIST;
-		*/
-		
-		DHANDLE handle = namesList.getAdapter(DHANDLE.class);
-		if (handle==null || handle.isNull()) {
-			throw new DominoException(StatusImpl.NOERROR, MessageFormat.format("Missing DHANDLE value in names list: {0}", handle));
-		}
-		
-		final int fBitMask = bitMask;
-		
-		if (PlatformUtils.is64Bit()) {
-			LockUtil.lockHandle(handle, (handleByVal) -> {
-				Pointer namesListBufferPtr = Mem.OSLockObject(handleByVal);
-				
-				try {
-					if (PlatformUtils.isWindows()) {
-						WinNotesNamesListHeader64Struct namesListHeader = WinNotesNamesListHeader64Struct.newInstance(namesListBufferPtr);
-						namesListHeader.read();
-						namesListHeader.Authenticated = fBitMask;
-						namesListHeader.write();
-						namesListHeader.read();
-					}
-					else if (PlatformUtils.isMac()) {
-						MacNotesNamesListHeader64Struct namesListHeader = MacNotesNamesListHeader64Struct.newInstance(namesListBufferPtr);
-						namesListHeader.read();
+      DHANDLE handle = namesList.getAdapter(DHANDLE.class);
+      if (handle == null || handle.isNull()) {
+        throw new DominoException(StatusImpl.NOERROR,
+            MessageFormat.format("Missing DHANDLE value in names list: {0}", handle));
+      }
 
-						namesListHeader.Authenticated = bitMaskAsShort;
-						namesListHeader.write();
-						namesListHeader.read();
-					}
-					else {
-						LinuxNotesNamesListHeader64Struct namesListHeader = LinuxNotesNamesListHeader64Struct.newInstance(namesListBufferPtr);
-						namesListHeader.read();
-						
-						//setting authenticated flag for the user is required when running on the server
-						namesListHeader.Authenticated = fBitMask;
-						namesListHeader.write();
-						namesListHeader.read();
-					}
-				}
-				finally {
-					Mem.OSUnlockObject(handleByVal);
-				}
-				return 0;
-			});
-		}
-		else {
-			LockUtil.lockHandle(handle, (handleByVal) -> {
-				Pointer namesListBufferPtr = Mem.OSLockObject(handleByVal);
-				
-				try {
-					//setting authenticated flag for the user is required when running on the server
-					if (PlatformUtils.isWindows()) {
-						WinNotesNamesListHeader32Struct namesListHeader = WinNotesNamesListHeader32Struct.newInstance(namesListBufferPtr);
-						namesListHeader.read();
-						namesListHeader.Authenticated = fBitMask;
-						namesListHeader.write();
-						namesListHeader.read();
-					}
-					else {
-						NotesNamesListHeader32Struct namesListHeader = NotesNamesListHeader32Struct.newInstance(namesListBufferPtr);
-						namesListHeader.read();
-						namesListHeader.Authenticated = fBitMask;
-						namesListHeader.write();
-						namesListHeader.read();
-					}
-				}
-				finally {
-					Mem.OSUnlockObject(handleByVal);
-				}
-				return 0;
-			});
-		}
-	}
+      final int fBitMask = bitMask;
+
+      LockUtil.lockHandle(handle, (handleByVal) -> {
+        Pointer namesListBufferPtr = Mem.OSLockObject(handleByVal);
+
+        try {
+          if (PlatformUtils.isWindows()) {
+            WinNotesNamesListHeader64Struct namesListHeader =
+                WinNotesNamesListHeader64Struct.newInstance(namesListBufferPtr);
+            namesListHeader.read();
+            namesListHeader.Authenticated = fBitMask;
+            namesListHeader.write();
+            namesListHeader.read();
+          } else if (PlatformUtils.isMac()) {
+            MacNotesNamesListHeader64Struct namesListHeader =
+                MacNotesNamesListHeader64Struct.newInstance(namesListBufferPtr);
+            namesListHeader.read();
+
+            namesListHeader.Authenticated = bitMaskAsShort;
+            namesListHeader.write();
+            namesListHeader.read();
+          } else {
+            LinuxNotesNamesListHeader64Struct namesListHeader =
+                LinuxNotesNamesListHeader64Struct.newInstance(namesListBufferPtr);
+            namesListHeader.read();
+
+            // setting authenticated flag for the user is required when running on the server
+            namesListHeader.Authenticated = fBitMask;
+            namesListHeader.write();
+            namesListHeader.read();
+          }
+        } finally {
+          Mem.OSUnlockObject(handleByVal);
+        }
+        return 0;
+      });
+
+    }
 	
 	/**
 	 * Reads which privileges have been set in the names list by method {@link #setPrivileges(JNAUserNamesList, EnumSet)}
@@ -817,89 +711,64 @@ public class NotesNamingUtils {
 	 * @param namesList names list
 	 * @return privileges
 	 */
-	public static EnumSet<Privileges> getPrivileges(JNAUserNamesList namesList) {
-		/*Use different header implementations based on architecture, because we have
-		//different alignments and data types:
+    public static EnumSet<Privileges> getPrivileges(JNAUserNamesList namesList) {
+      /*
+       * Use different header implementations based on architecture, because we have
+       * //different alignments and data types:
+       * typedef struct {
+       * WORD NumNames;
+       * LICENSEID License;
+       * #if defined(UNIX) || defined(OS2_2x) || defined(W32)
+       * DWORD Authenticated;
+       * #else
+       * WORD Authenticated;
+       * #endif
+       * } NAMES_LIST;
+       */
 
-		typedef struct {
-			WORD		NumNames;
-			LICENSEID	License;
-											
+      int authenticated;
 
-			#if defined(UNIX) || defined(OS2_2x) || defined(W32)
-			DWORD		Authenticated;
-			#else							
-			WORD		Authenticated;
-			#endif
-			} NAMES_LIST;
-		*/
-		
-		int authenticated;
-		
-		DHANDLE handle = namesList.getAdapter(DHANDLE.class);
-		if (handle==null || handle.isNull()) {
-			throw new DominoException(StatusImpl.NOERROR, MessageFormat.format("Missing DHANDLE value in names list: {0}", handle));
-		}
+      DHANDLE handle = namesList.getAdapter(DHANDLE.class);
+      if (handle == null || handle.isNull()) {
+        throw new DominoException(StatusImpl.NOERROR,
+            MessageFormat.format("Missing DHANDLE value in names list: {0}", handle));
+      }
 
-		if (PlatformUtils.is64Bit()) {
-			authenticated = LockUtil.lockHandle(handle, (handleByVal) -> {
-				Pointer namesListBufferPtr = Mem.OSLockObject(handleByVal);
-				
-				try {
-					if (PlatformUtils.isWindows()) {
-						WinNotesNamesListHeader64Struct namesListHeader = WinNotesNamesListHeader64Struct.newInstance(namesListBufferPtr);
-						namesListHeader.read();
-						return namesListHeader.Authenticated;
-					}
-					else if (PlatformUtils.isMac()) {
-						MacNotesNamesListHeader64Struct namesListHeader = MacNotesNamesListHeader64Struct.newInstance(namesListBufferPtr);
-						namesListHeader.read();
+      authenticated = LockUtil.lockHandle(handle, (handleByVal) -> {
+        Pointer namesListBufferPtr = Mem.OSLockObject(handleByVal);
 
-						return (int) namesListHeader.Authenticated;
-					}
-					else {
-						LinuxNotesNamesListHeader64Struct namesListHeader = LinuxNotesNamesListHeader64Struct.newInstance(namesListBufferPtr);
-						namesListHeader.read();
-						
-						//setting authenticated flag for the user is required when running on the server
-						return namesListHeader.Authenticated;
-					}
-				}
-				finally {
-					Mem.OSUnlockObject(handleByVal);
-				}
-			});
-		}
-		else {
-			authenticated = LockUtil.lockHandle(handle, (handleByVal) -> {
-				Pointer namesListBufferPtr = Mem.OSLockObject(handleByVal);
-				
-				try {
-					//setting authenticated flag for the user is required when running on the server
-					if (PlatformUtils.isWindows()) {
-						WinNotesNamesListHeader32Struct namesListHeader = WinNotesNamesListHeader32Struct.newInstance(namesListBufferPtr);
-						namesListHeader.read();
-						return namesListHeader.Authenticated;
-					}
-					else {
-						NotesNamesListHeader32Struct namesListHeader = NotesNamesListHeader32Struct.newInstance(namesListBufferPtr);
-						namesListHeader.read();
-						return namesListHeader.Authenticated;
-					}
-				}
-				finally {
-					Mem.OSUnlockObject(handleByVal);
-				}
-			});
-		}
-		
-		EnumSet<Privileges> privileges = EnumSet.noneOf(Privileges.class);
-		
-		for (Privileges currPrivilege : Privileges.values()) {
-			if ((authenticated & currPrivilege.getValue()) == currPrivilege.getValue()) {
-				privileges.add(currPrivilege);
-			}
-		}
-		return privileges;
-	}
+        try {
+          if (PlatformUtils.isWindows()) {
+            WinNotesNamesListHeader64Struct namesListHeader =
+                WinNotesNamesListHeader64Struct.newInstance(namesListBufferPtr);
+            namesListHeader.read();
+            return namesListHeader.Authenticated;
+          } else if (PlatformUtils.isMac()) {
+            MacNotesNamesListHeader64Struct namesListHeader =
+                MacNotesNamesListHeader64Struct.newInstance(namesListBufferPtr);
+            namesListHeader.read();
+
+            return (int) namesListHeader.Authenticated;
+          } else {
+            LinuxNotesNamesListHeader64Struct namesListHeader =
+                LinuxNotesNamesListHeader64Struct.newInstance(namesListBufferPtr);
+            namesListHeader.read();
+
+            // setting authenticated flag for the user is required when running on the server
+            return namesListHeader.Authenticated;
+          }
+        } finally {
+          Mem.OSUnlockObject(handleByVal);
+        }
+      });
+
+      EnumSet<Privileges> privileges = EnumSet.noneOf(Privileges.class);
+
+      for (Privileges currPrivilege : Privileges.values()) {
+        if ((authenticated & currPrivilege.getValue()) == currPrivilege.getValue()) {
+          privileges.add(currPrivilege);
+        }
+      }
+      return privileges;
+    }
 }

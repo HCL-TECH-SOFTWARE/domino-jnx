@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -45,8 +46,6 @@ import com.sun.jna.ptr.PointerByReference;
  * @author Karsten Lehmann
  */
 public class NotesStringUtils {
-	private static final String PREF_USEOSLINEBREAK = "NotesStringUtils.useOSLineDelimiter"; //$NON-NLS-1$
-	
 	//use simple cache for string-lmbcs conversion of short string
 	private static final boolean USE_STRING2LMBCS_CACHE = true;
 	//max length of each string-lmbcs cache entry in characters
@@ -86,8 +85,6 @@ public class NotesStringUtils {
 	@SuppressWarnings("unused")
 	private static void setUseOSLineDelimiter(boolean b) {
 		if (isUseOSLineDelimiter() != b) {
-//			NotesGC.setCustomValue(PREF_USEOSLINEBREAK, Boolean.valueOf(b));
-			
 			//remove all cached values that contain newlines
 			List<String> keysWithNull = m_string2LMBCSCache_NullTerminated_LinefeedLinebreaks.getKeys();
 			for (String currKey : keysWithNull) {
@@ -229,14 +226,13 @@ public class NotesStringUtils {
 	 * @param numEntries number of null terminated strings
 	 * @return string list
 	 */
-	public static List<String> fromLMBCSStringList(Pointer inPtr, int numEntries) {
-		List<String> stringList = new ArrayList<>();
+	public static String[] fromLMBCSStringList(Pointer inPtr, int numEntries) {
+		String[] stringList = new String[numEntries];
 		
 		Pointer ptrStartOfString = inPtr;
-		
+
+        int currStringOffset = 0;
 		for (int i=0; i<numEntries; i++) {
-			int currStringOffset = 0;
-			
 			while(true) {
 				byte b = ptrStartOfString.getByte(currStringOffset);
 				currStringOffset++;
@@ -246,14 +242,13 @@ public class NotesStringUtils {
 			}
 			
 			String currString = fromLMBCS(ptrStartOfString, currStringOffset-1);
-			stringList.add(currString);
+			stringList[i] = currString;
 			
-			if ((i+1)<numEntries) {
-				ptrStartOfString = ptrStartOfString.share(currStringOffset);
-			}
-			else {
-				break;
-			}
+            if ((i + 1) < numEntries) {
+              ptrStartOfString = ptrStartOfString.share(currStringOffset);
+            } else {
+              break;
+            }
 		}
 		return stringList;
 	}
@@ -433,23 +428,35 @@ public class NotesStringUtils {
 	 * @return decoded String
 	 */
 	public static String fromLMBCS(Pointer inPtr, int textLen) {
-		if (inPtr==null || Pointer.nativeValue(inPtr)==0 || textLen==0) {
-			return ""; //$NON-NLS-1$
-		}
-		else if (textLen==-1) {
-			textLen = getNullTerminatedLength(inPtr);
-			
-			byte[] dataArr = inPtr.getByteArray(0, textLen);
-			
-			return fromLMBCS(dataArr);
-		}
-		else {
-			//check for \0 as newline delimiter
-			byte[] dataArr = inPtr.getByteArray(0, textLen);
-			
-			return fromLMBCS(dataArr);
-		}
+	  return fromLMBCS(inPtr, textLen, 0);
 	}
+
+    /**
+     * Converts an LMBCS string to a Java String
+     * 
+     * @param inPtr pointer in memory
+     * @param textLen length of text, use -1 to let the method search for a terminating \0
+     * @param offset the offset within the pointer to read from
+     * @return decoded String
+     */
+    public static String fromLMBCS(Pointer inPtr, int textLen, int offset) {
+        if (inPtr==null || Pointer.nativeValue(inPtr)==0 || textLen==0) {
+            return ""; //$NON-NLS-1$
+        }
+        else if (textLen==-1) {
+            textLen = getNullTerminatedLength(inPtr);
+            
+            byte[] dataArr = inPtr.getByteArray(offset, textLen);
+            
+            return fromLMBCS(dataArr);
+        }
+        else {
+            //check for \0 as newline delimiter
+            byte[] dataArr = inPtr.getByteArray(offset, textLen);
+            
+            return fromLMBCS(dataArr);
+        }
+    }
 	
     public static String fromLMBCS(ByteBuffer buf, int textLen) {
       if(textLen == 0) {
@@ -644,14 +651,21 @@ public class NotesStringUtils {
 		}
 
 		boolean inStrHasLinebreaks;
-		String[] lines;
-		if (inStr.contains("\n") && lineBreakConversion != LineBreakConversion.ORIGINAL) { //$NON-NLS-1$
-			lines = inStr.split("\\r?\\n", -1); //$NON-NLS-1$
+		List<String> lines;
+		if (inStr.indexOf('\n') > -1 && lineBreakConversion != LineBreakConversion.ORIGINAL) { //$NON-NLS-1$
+		  lines = new ArrayList<>();
+		  JNXStringUtil.splitString(inStr, '\n', true, lines);
+		  for(int i = 0; i < lines.size(); i++) {
+		    String line = lines.get(i);
+		    int lineLen = line.length();
+		    if(lineLen > 0 && line.charAt(lineLen-1) == '\r') {
+		      lines.set(i, line.substring(0, lineLen-1));
+		    }
+		  }
 			inStrHasLinebreaks = true;
 		}
 		else {
-			lines = new String[1];
-			lines[0] = inStr;
+			lines = Collections.singletonList(inStr);
 			inStrHasLinebreaks = false;
 		}
 		
@@ -662,7 +676,7 @@ public class NotesStringUtils {
 		DisposableMemory inputBufUTF8 = null;
 		DisposableMemory outputBufLMBCS = null;
 		try {
-			for (int i=0; i<lines.length; i++) {
+			for (int i=0; i<lines.size(); i++) {
 				if (inStrHasLinebreaks && i>0) {
 					if (lineBreakConversion == LineBreakConversion.NULL) {
 						//replace line breaks with null characters
@@ -678,22 +692,23 @@ public class NotesStringUtils {
 					}
 				}
 				
-				if (lines[i].length() == 0) {
+				String line = lines.get(i);
+				if (line.length() == 0) {
 					continue;
 				}
 				
 				//check if string only contains ascii characters that map 1:1 to LMBCS;
 				//in this case we can skip the OSTranslate call
 				boolean isPureAscii = true;
-				for (int x=0; x<lines[i].length(); x++) {
-					char c = lines[i].charAt(x);
+				for (int x=0; x<line.length(); x++) {
+					char c = line.charAt(x);
 					if (c <= 0x1f || c >= 0x80) {
 						isPureAscii = false;
 						break;
 					}
 				}
 				
-				byte[] lineDataAsUTF8 = lines[i].getBytes(StandardCharsets.UTF_8);
+				byte[] lineDataAsUTF8 = line.getBytes(StandardCharsets.UTF_8);
 				
 				if (isPureAscii) {
 					try {
@@ -703,7 +718,7 @@ public class NotesStringUtils {
 					}
 				}
 				else {
-					int worstCaseLMBCSLength = 3 * lines[i].length();
+					int worstCaseLMBCSLength = 3 * line.length();
 					
 					if (inputBufUTF8!=null && inputBufUTF8.size() < lineDataAsUTF8.length) {
 						inputBufUTF8.close();

@@ -29,7 +29,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.StringTokenizer;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -149,6 +148,7 @@ import com.hcl.domino.richtext.records.CDEventEntry.ActionType;
 import com.hcl.domino.richtext.records.CDEventEntry.Platform;
 import com.hcl.domino.richtext.structures.AssistFieldStruct;
 import com.hcl.domino.richtext.structures.ColorValue;
+import com.hcl.domino.util.JNXStringUtil;
 
 /**
  * @since 1.0.18
@@ -702,10 +702,7 @@ public enum DesignUtil {
     }
     final List<String> result = new ArrayList<>();
     for (final String val : values) {
-      final StringTokenizer tokenizer = new StringTokenizer(val, "|"); //$NON-NLS-1$
-      while (tokenizer.hasMoreElements()) {
-        result.add(tokenizer.nextToken());
-      }
+      JNXStringUtil.splitString(val, '|', true, result);
     }
     return result;
   }
