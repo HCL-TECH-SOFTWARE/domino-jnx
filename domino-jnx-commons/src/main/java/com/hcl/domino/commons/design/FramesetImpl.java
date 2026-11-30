@@ -22,7 +22,7 @@ import java.util.EnumSet;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.stream.Collectors;
-
+import com.hcl.domino.admin.idvault.UserId;
 import com.hcl.domino.commons.structures.MemoryStructureUtil;
 import com.hcl.domino.data.Document;
 import com.hcl.domino.data.Item.ItemFlag;
@@ -111,13 +111,21 @@ public class FramesetImpl extends AbstractDesignElement<Frameset> implements Fra
     doc.replaceItemValue("$Comment", EnumSet.of(ItemFlag.SIGNED, ItemFlag.SUMMARY), ""); //$NON-NLS-1$ //$NON-NLS-2$
     
   }
+  
+  @Override
+  public void sign(UserId id) {
+    if (framesetLayout.isLayoutDirty()) {
+      serialize();
+    }
+    super.sign(id);
+  }
 
   @Override
   public boolean save() {
     if (framesetLayout.isLayoutDirty()) {
       serialize();
+      getDocument().sign();
     }
-    getDocument().sign();
 
     return super.save();
   }
