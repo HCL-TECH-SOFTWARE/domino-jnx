@@ -2298,4 +2298,18 @@ public interface INotesCAPI extends Library {
      * @return Return status from this call -- indicates either success (NOERROR) or what the error is.
      */
 	STATUS StatUpdate(Memory Facility, Memory StatName, WORD Flags, WORD ValueType, Pointer Value);
+
+	/**
+	 * Requests the specified statistics from the named server. Statistics are identified by a facility name (see STATPKG_xxx for Domino
+	 * facilities) and a statistic name.
+	 *
+	 * @param ServerName   null-terminated LMBCS name of the server
+	 * @param Facility     null-terminated LMBCS facility name, or {@code null} for all facilities
+	 * @param StatName     null-terminated LMBCS statistic name, or {@code null} for all statistics of the facility
+	 * @param rethTable    receives a handle to the allocated statistics table; the caller must free it with {@code OSMemFree}
+	 * @param retTableSize receives the size of the returned table in bytes
+	 * @return {@code NOERROR} on success, otherwise an {@code ERR_xxx} status
+	 */
+	STATUS NSFGetServerStats(Memory ServerName, Memory Facility, Memory StatName, DHANDLE.ByReference rethTable,
+			IntByReference retTableSize);
 }
