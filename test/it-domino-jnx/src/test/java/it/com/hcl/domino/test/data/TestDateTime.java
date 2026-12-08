@@ -51,6 +51,7 @@ import org.junit.jupiter.params.provider.ArgumentsProvider;
 import org.junit.jupiter.params.provider.ArgumentsSource;
 import org.junit.jupiter.params.provider.CsvSource;
 import com.hcl.domino.DominoClient;
+import com.hcl.domino.commons.data.DefaultDominoDateTime;
 import com.hcl.domino.data.Document;
 import com.hcl.domino.data.DocumentClass;
 import com.hcl.domino.data.DominoDateTime;
@@ -527,6 +528,24 @@ public class TestDateTime extends AbstractNotesRuntimeTest {
         assertEquals(1d, result.get(0));
       }
       
+    });
+  }
+  
+  @Test
+  public void testMidnightIso() {
+    OffsetDateTime dt = OffsetDateTime.of(2026, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
+    DominoDateTime dominoDt = new DefaultDominoDateTime(dt);
+    assertEquals("2026-01-01T00:00:00Z", dominoDt.toISOString());
+  }
+  
+  @Test
+  public void testMidnightIsoCreated() throws Exception {
+    withTempDb(database -> {
+      OffsetDateTime dt = OffsetDateTime.of(2026, 1, 1, 0, 0, 0, 0, ZoneOffset.UTC);
+      Document doc = database.createDocument();
+      doc.replaceItemValue("$CREATED", dt);
+      DominoDateTime dominoDt = doc.getCreated();
+      assertEquals("2026-01-01T00:00:00.00Z", dominoDt.toISOString());
     });
   }
 }
