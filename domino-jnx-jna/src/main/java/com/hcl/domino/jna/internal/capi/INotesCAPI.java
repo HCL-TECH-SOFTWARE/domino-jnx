@@ -20,7 +20,10 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.nio.ByteBuffer;
 import com.hcl.domino.data.structures.QuepArgVal;
+import com.hcl.domino.data.types.STATUS;
+import com.hcl.domino.data.types.WORD;
 import com.hcl.domino.jna.internal.Mem;
 import com.hcl.domino.jna.internal.Mem.LockedMemory;
 import com.hcl.domino.jna.internal.callbacks.NotesCallbacks;
@@ -82,40 +85,37 @@ public interface INotesCAPI extends Library {
   @Target({ElementType.METHOD, ElementType.FIELD})
 	@Retention(RetentionPolicy.RUNTIME)
 	/**
-	 * Annotation for methods that are not yet part of the public C API (but should be)
+	 * Annotation for methods that are not yet part of the public C API
 	 */
 	public @interface UndocumentedAPI {
 	}
 	
-	short NotesInit();
-	short NotesInitExtended(int argc, Memory argvPtr);
+	STATUS NotesInit();
+	STATUS NotesInitExtended(int argc, Memory argvPtr);
 	void NotesTerm();
 
-	short NotesInitThread();
+	STATUS NotesInitThread();
 	void NotesTermThread();
 
-	short OSTranslate(short translateMode, Memory in, short inLength, Memory out, short outLength);
-	short OSTranslate(short translateMode, Pointer in, short inLength, Memory out, short outLength);
-	int OSTranslate32(short translateMode, Memory in, int inLength, Memory out, int outLength);
-	int OSTranslate32(short translateMode, Pointer in, int inLength, Memory out, int outLength);
+	int OSTranslate32(short translateMode, Pointer in, int inLength, Pointer out, int outLength);
 
-	short OSLoadString(int hModule, short StringCode, Memory retBuffer, short BufferLength);
-	short OSLoadString(long hModule, short StringCode, Memory retBuffer, short BufferLength);
-	short OSPathNetConstruct(Memory PortName,
+	WORD OSLoadString(int hModule, STATUS StringCode, Memory retBuffer, WORD BufferLength);
+	WORD OSLoadString(long hModule, STATUS StringCode, Memory retBuffer, WORD BufferLength);
+	STATUS OSPathNetConstruct(Memory PortName,
 			Memory ServerName,
 			Memory FileName,
 			Memory retPathName);
-	short OSPathNetParse(Pointer PathName,
+	STATUS OSPathNetParse(Pointer PathName,
 			Pointer retPortName,
 			Pointer retServerName,
 			Pointer retFileName);
 
-	short DNCanonicalize(int Flags, Memory TemplateName, Memory InName, Memory OutName, short OutSize, ShortByReference OutLength);
-	short DNAbbreviate(int Flags, Memory TemplateName, Memory InName, Memory OutName, short OutSize, ShortByReference OutLength);	
+	STATUS DNCanonicalize(int Flags, Memory TemplateName, Memory InName, ByteBuffer OutName, WORD OutSize, WORD.ByReference OutLength);
+	STATUS DNAbbreviate(int Flags, Memory TemplateName, Memory InName, ByteBuffer OutName, WORD OutSize, WORD.ByReference OutLength);	
 
-	short NSFBuildNamesList(Memory UserName, int dwFlags, DHANDLE.ByReference rethNamesList);
+	STATUS NSFBuildNamesList(Memory UserName, int dwFlags, DHANDLE.ByReference rethNamesList);
 	
-	short NSFGetChangedDBs(
+	STATUS NSFGetChangedDBs(
 			Memory ServerName,
 			NotesTimeDateStruct.ByReference SinceTime,
 			LongByReference ChangesSize,
@@ -141,7 +141,7 @@ public interface INotesCAPI extends Library {
 	 * @return the result status
 	 * @deprecated use {@link Mem#OSMemFree(DHANDLE.ByValue)} instead
 	 */
-	@Deprecated short OSMemFree(DHANDLE.ByValue handle);
+	@Deprecated STATUS OSMemFree(DHANDLE.ByValue handle);
 
 	/**
 	 * @param handle the handle for which to get the size
@@ -149,7 +149,7 @@ public interface INotesCAPI extends Library {
 	 * @return the result status
 	 * @deprecated use {@link Mem#OSMemGetSize(DHANDLE.ByValue, IntByReference)} instead
 	 */
-	@Deprecated short OSMemGetSize(DHANDLE.ByValue handle, IntByReference retSize);
+	@Deprecated STATUS OSMemGetSize(DHANDLE.ByValue handle, IntByReference retSize);
 
 	/**
 	 * @param BlkType the type of memory block to allocate
@@ -158,8 +158,8 @@ public interface INotesCAPI extends Library {
 	 * @return the result status
 	 * @deprecated use {@link Mem#OSMemAlloc(short, int, com.hcl.domino.jna.internal.gc.handles.DHANDLE.ByReference)} instead
 	 */
-	@Deprecated short OSMemAlloc(
-			short  BlkType,
+	@Deprecated STATUS OSMemAlloc(
+			WORD  BlkType,
 			int  dwSize,
 			DHANDLE.ByReference retHandle);
 	
@@ -171,7 +171,7 @@ public interface INotesCAPI extends Library {
 	 * @param rethandle returned MEMHANDLE
 	 * @return status
 	 */
-	short OSMemoryAllocate (int dwtype, int size, IntByReference rethandle);
+	STATUS OSMemoryAllocate (int dwtype, int size, IntByReference rethandle);
 
 	/**
 	 * @param handle the handle to lock
@@ -238,160 +238,159 @@ public interface INotesCAPI extends Library {
 	 * @return status
 	 * @deprecated use {@link Mem#OSMemRealloc(com.hcl.domino.jna.internal.gc.handles.DHANDLE.ByValue, int)} instead
 	 */
-	@Deprecated short OSMemRealloc(
+	@Deprecated STATUS OSMemRealloc(
 			DHANDLE.ByValue handle,
 			int newSize);
 	
-  @UndocumentedAPI
-	short CreateNamesListFromSingleName(Memory pszServerName, short fDontLookupAlternateNames,
-			Pointer pLookupFlags, Memory pTarget, DHANDLE.ByReference rethNames);
-  @UndocumentedAPI
-	short CreateNamesListFromNamesExtend(Memory pszServerName, short cTargets, Pointer ptrArrTargets, DHANDLE.ByReference rethNames);
-	@UndocumentedAPI
-	short CreateNamesListFromGroupNameExtend(Memory pszServerName, Memory pTarget, DHANDLE.ByReference rethNames);
+    @UndocumentedAPI
+    STATUS CreateNamesListFromSingleName(Memory pszServerName, short fDontLookupAlternateNames,
+        Pointer pLookupFlags, Memory pTarget, DHANDLE.ByReference rethNames);
 
-	short ListAllocate(
-			short ListEntries,
-			short TextSize,
+    @UndocumentedAPI
+    STATUS CreateNamesListFromNamesExtend(Memory pszServerName, WORD NumNames,
+        Pointer ptrArrTargets, DHANDLE.ByReference rethNames);
+
+    @UndocumentedAPI
+    STATUS CreateNamesListFromGroupNameExtend(Memory pszServerName, Memory pTarget,
+        DHANDLE.ByReference rethNames);
+
+	STATUS ListAllocate(
+			WORD ListEntries,
+			WORD TextSize,
 			int fPrefixDataType,
 			DHANDLE.ByReference rethList,
-			Memory retpList,
-			ShortByReference retListSize);
+			PointerByReference retpList,
+			WORD.ByReference retListSize);
 
-	short ListRemoveAllEntries(
+	STATUS ListRemoveAllEntries(
 			DHANDLE.ByValue hList,
 			int fPrefixDataType,
-			ShortByReference pListSize);
+			WORD.ByReference pListSize);
 
-	short ListAddEntry(
+	STATUS ListAddEntry(
 			DHANDLE.ByValue hList,
 			int fPrefixDataType,
-			ShortByReference pListSize,
-			char EntryNumber,
+			WORD.ByReference pListSize,
+			WORD EntryNumber,
 			Memory Text,
-			char TextSize);
+			WORD TextSize);
 
-	short SECKFMGetUserName(Memory retUserName);
+	STATUS SECKFMGetUserName(ByteBuffer retUserName);
 
-	short NSFDbOpen(Memory dbName, HANDLE.ByReference dbHandle);
-	short NSFDbClose(HANDLE.ByValue dbHandle);
-	short NSFDbOpenExtended (Memory PathName, short Options, DHANDLE.ByValue hNames, NotesTimeDateStruct ModifiedTime,
+	STATUS NSFDbOpen(Memory dbName, HANDLE.ByReference dbHandle);
+	STATUS NSFDbClose(HANDLE.ByValue dbHandle);
+	STATUS NSFDbOpenExtended (Memory PathName, WORD Options, DHANDLE.ByValue hNames, NotesTimeDateStruct ModifiedTime,
 			HANDLE.ByReference rethDB, NotesTimeDateStruct retDataModified, NotesTimeDateStruct retNonDataModified);
-	short NSFDbInfoGet(
+	STATUS NSFDbInfoGet(
 			HANDLE.ByValue hDB,
 			Pointer retBuffer);
 	void NSFDbInfoParse(
 			Pointer Info,
-			short What,
+			WORD What,
 			Pointer Buffer,
-			short Length);
-	short NSFDbInfoSet(
+			WORD Length);
+	STATUS NSFDbInfoSet(
 			HANDLE.ByValue hDB,
 			Pointer Buffer);
 	void NSFDbInfoModify(
 			Pointer Info,
-			short What,
+			WORD What,
 			Pointer Buffer);
-	short NSFDbCreate(
+	STATUS NSFDbCreateExtended(
 			Memory pathName,
-			short DbClass,
-			boolean ForceCreation
-			);
-	short NSFDbCreateExtended(
-			Memory pathName,
-			short DbClass,
+			WORD DbClass,
 			boolean forceCreation,
-			short options,
+			WORD options,
 			byte encryptStrength,
 			long maxFileSize);
 	
-	short NSFDbDelete(
+	STATUS NSFDbDelete(
 			Memory PathName
 			);
-	short NSFDbIDGet(HANDLE.ByValue hDB, NotesTimeDateStruct retDbID);
+	STATUS NSFDbIDGet(HANDLE.ByValue hDB, NotesTimeDateStruct retDbID);
 	
-	short NSFItemSetText(
+	STATUS NSFItemSetText(
 			DHANDLE.ByValue hNote,
 			Memory ItemName,
 			Memory ItemText,
-			short TextLength);
+			WORD TextLength);
 
-	void TimeConstant(short timeConstantType, NotesTimeDateStruct tdptr);
+	void TimeConstant(WORD timeConstantType, NotesTimeDateStruct tdptr);
 
-	short ConvertTIMEDATEToText(
+	STATUS ConvertTIMEDATEToText(
 			IntlFormatStruct intlFormat,
 			Pointer textFormat,
 			NotesTimeDateStruct inputTime,
 			Memory retTextBuffer,
-			short textBufferLength,
-			ShortByReference retTextLength);
+			WORD textBufferLength,
+			WORD.ByReference retTextLength);
 	
-	short ConvertTextToTIMEDATE(
+	STATUS ConvertTextToTIMEDATE(
 			IntlFormatStruct intlFormat,
 			Pointer textFormat,
-			Memory text,
-			short maxLength,
+			PointerByReference text,
+			WORD maxLength,
 			NotesTimeDateStruct retTIMEDATE);
 
 	void OSGetIntlSettings(
 			IntlFormatStruct retIntlFormat,
-			short bufferSize);
+			WORD bufferSize);
 
-	short NSFDbGetSpecialNoteID(
+	STATUS NSFDbGetSpecialNoteID(
 			HANDLE.ByValue hDB,
-			short Index,
+			WORD Index,
 			IntByReference retNoteID);
-	short NSFDbPathGet(
+	STATUS NSFDbPathGet(
 			HANDLE.ByValue hDB,
 			Memory retCanonicalPathName,
 			Memory retExpandedPathName);
-	short NSFDbReplicaInfoGet(
+	STATUS NSFDbReplicaInfoGet(
 			HANDLE.ByValue hDB,
 			NotesDbReplicaInfoStruct retReplicationInfo);
-	short NSFDbReplicaInfoSet(
+	STATUS NSFDbReplicaInfoSet(
 			HANDLE.ByValue hDB,
 			NotesDbReplicaInfoStruct ReplicationInfo);
 	
-	short NSFNoteDeleteExtended(HANDLE.ByValue hDB, int noteID, int updateFlags);
-	short NSFDbDeleteNotes(HANDLE.ByValue hDB, DHANDLE.ByValue hTable, Memory retUNIDArray);
-	short ODSLength(short type);
-	short ODSReadMemory(PointerByReference ppSrc, short type, Pointer pDest, short iterations);
-	short IDCreateTable (int alignment, DHANDLE.ByReference rethTable);
-	short IDDestroyTable(DHANDLE.ByValue hTable);
+	STATUS NSFNoteDeleteExtended(HANDLE.ByValue hDB, int noteID, int updateFlags);
+	STATUS NSFDbDeleteNotes(HANDLE.ByValue hDB, DHANDLE.ByValue hTable, Memory retUNIDArray);
+	WORD ODSLength(WORD type);
+	void ODSReadMemory(PointerByReference ppSrc, WORD type, Pointer pDest, WORD iterations);
+	STATUS IDCreateTable (int alignment, DHANDLE.ByReference rethTable);
+	STATUS IDDestroyTable(DHANDLE.ByValue hTable);
 	int IDEntries (DHANDLE.ByValue hTable);
 	boolean IDIsPresent (DHANDLE.ByValue hTable, int id);
-	short IDInsert (DHANDLE.ByValue hTable, int id, IntByReference retfInserted);
-	short IDDelete (DHANDLE.ByValue hTable, int id, IntByReference retfDeleted);
-	short IDDeleteAll (DHANDLE.ByValue hTable);
-	short IDTableIntersect(DHANDLE.ByValue hSrc1Table, DHANDLE.ByValue hSrc2Table, DHANDLE.ByReference rethDstTable);
-	short IDTableCopy (DHANDLE.ByValue hTable, DHANDLE.ByReference rethTable);
+	STATUS IDInsert (DHANDLE.ByValue hTable, int id, IntByReference retfInserted);
+	STATUS IDDelete (DHANDLE.ByValue hTable, int id, IntByReference retfDeleted);
+	STATUS IDDeleteAll (DHANDLE.ByValue hTable);
+	STATUS IDTableIntersect(DHANDLE.ByValue hSrc1Table, DHANDLE.ByValue hSrc2Table, DHANDLE.ByReference rethDstTable);
+	STATUS IDTableCopy (DHANDLE.ByValue hTable, DHANDLE.ByReference rethTable);
 	boolean IDScan (DHANDLE.ByValue hTable, boolean fFirst, IntByReference retID);
 	boolean IDScanBack (DHANDLE.ByValue hTable, boolean fLast, IntByReference retID);
-	short IDInsertTable (DHANDLE.ByValue hTable, DHANDLE.ByValue hIDsToAdd);
-  @UndocumentedAPI
-	short IDInsertRange(DHANDLE.ByValue hTable, int IDFrom, int IDTo, boolean AddToEnd);
-	short IDEnumerate(DHANDLE.ByValue hTable, NotesCallbacks.IdEnumerateProc Routine, Pointer Parameter);
+	STATUS IDInsertTable (DHANDLE.ByValue hTable, DHANDLE.ByValue hIDsToAdd);
+    STATUS IDInsertRange(DHANDLE.ByValue hTable, int IDFrom, int IDTo, boolean AddToEnd);
+    STATUS IDEnumerate(DHANDLE.ByValue hTable, NotesCallbacks.IdEnumerateProc Routine, Pointer Parameter);
 	short IDTableFlags (Pointer pIDTable);
-	void IDTableSetFlags (Pointer pIDTable, short Flags);
+	void IDTableSetFlags (Pointer pIDTable, WORD Flags);
 	void IDTableSetTime(Pointer pIDTable, NotesTimeDateStruct Time);
 	NotesTimeDateStruct IDTableTime(Pointer pIDTable);
-	short IDDeleteTable(DHANDLE.ByValue hTable, DHANDLE.ByValue hIDsToDelete);
+	STATUS IDDeleteTable(DHANDLE.ByValue hTable, DHANDLE.ByValue hIDsToDelete);
 	
-	short NSFNoteOpen(HANDLE.ByValue db_handle, int note_id, short open_flags, DHANDLE.ByReference  note_handle);
-	short NSFNoteOpenExt(HANDLE.ByValue hDB, int noteId, int flags, DHANDLE.ByReference rethNote);
-	short NSFNoteOpenSoftDelete(HANDLE.ByValue hDB, int NoteID, int Reserved, DHANDLE.ByReference rethNote);
+	STATUS NSFNoteOpenExt(HANDLE.ByValue hDB, int noteId, int flags, DHANDLE.ByReference rethNote);
+	STATUS NSFNoteOpenSoftDelete(HANDLE.ByValue hDB, int NoteID, int Reserved, DHANDLE.ByReference rethNote);
 
-	short NSFNoteClose(DHANDLE.ByValue hNote);
-	short NSFNoteOpenByUNIDExtended(HANDLE.ByValue hDB, NotesUniversalNoteIdStruct pUNID, int flags, DHANDLE.ByReference rtn); 
-	short NSFNoteCreate(HANDLE.ByValue db_handle, DHANDLE.ByReference note_handle);
-	void NSFNoteGetInfo(DHANDLE.ByValue hNote, short type, Pointer retValue);
-	void NSFNoteSetInfo(DHANDLE.ByValue hNote, short type, Pointer value);
-	short NSFNoteUpdateExtended(DHANDLE.ByValue hNote, int updateFlags);
-	short NSFNoteDeleteExtended(DHANDLE.ByValue hDB, int NoteID, int UpdateFlags);
-	short NSFNoteCopy(
+	STATUS NSFNoteClose(DHANDLE.ByValue hNote);
+	STATUS NSFNoteOpenByUNIDExtended(HANDLE.ByValue hDB, NotesUniversalNoteIdStruct pUNID, int flags, DHANDLE.ByReference rtn); 
+	STATUS NSFNoteCreate(HANDLE.ByValue db_handle, DHANDLE.ByReference note_handle);
+	void NSFNoteGetInfo(DHANDLE.ByValue hNote, WORD type, Pointer retValue);
+    void NSFNoteGetInfo(DHANDLE.ByValue hNote, WORD type, ByteBuffer retValue);
+	void NSFNoteSetInfo(DHANDLE.ByValue hNote, WORD type, Pointer value);
+    void NSFNoteSetInfo(DHANDLE.ByValue hNote, WORD type, ByteBuffer value);
+	STATUS NSFNoteUpdateExtended(DHANDLE.ByValue hNote, int updateFlags);
+	STATUS NSFNoteDeleteExtended(DHANDLE.ByValue hDB, int NoteID, int UpdateFlags);
+	STATUS NSFNoteCopy(
 			DHANDLE.ByValue note_handle_src,
 			DHANDLE.ByReference note_handle_dst_ptr);
-	short NSFDbGenerateOID(HANDLE.ByValue hDB, Pointer retOID);
+	STATUS NSFDbGenerateOID(HANDLE.ByValue hDB, Pointer retOID);
 
 	void OSGetExecutableDirectory(Memory retPathName);
 	void OSGetDataDirectory(Memory retPathName);
@@ -401,101 +400,100 @@ public interface INotesCAPI extends Library {
 	 * @since 1.0.43
 	 */
 	short OSGetSharedDataDirectory(Memory retPathName);
-	short CreateDAConfiguration(CreateDAConfigStruct ldap);
-	short UpdateDAConfiguration(UpdateDAConfigStruct ldap);
-	short EnableDisableDADomain(EnableDisableDAStruct daConfig);
-	short VerifyLDAPConnection(VerifyLDAPConnectionStruct ldap);
-  @UndocumentedAPI
-	short OSGetSystemTempDirectory(Memory retPathName, int bufferLength);
-  @UndocumentedAPI
-	void OSPathAddTrailingPathSep(Memory retPathName);
-	short OSGetEnvironmentString(Memory variableName, Memory rethValueBuffer, short bufferLength);
+	STATUS CreateDAConfiguration(CreateDAConfigStruct ldap);
+	STATUS UpdateDAConfiguration(UpdateDAConfigStruct ldap);
+	STATUS EnableDisableDADomain(EnableDisableDAStruct daConfig);
+	STATUS VerifyLDAPConnection(VerifyLDAPConnectionStruct ldap);
+    @UndocumentedAPI
+    short OSGetSystemTempDirectory(Memory retPathName, int bufferLength);
+    @UndocumentedAPI
+    void OSPathAddTrailingPathSep(Memory retPathName);
+	short OSGetEnvironmentString(Memory variableName, Memory rethValueBuffer, WORD bufferLength);
 	long OSGetEnvironmentLong(Memory variableName);
 	void OSSetEnvironmentVariable(Memory variableName, Memory Value);
-  @UndocumentedAPI
+    @UndocumentedAPI
 	void OSSetEnvironmentVariableExt (Memory variableName, Memory Value, short isSoft);
 	void OSSetEnvironmentInt(Memory variableName, int Value);
 
 	short OSGetEnvironmentSeqNo();
 
-  @UndocumentedAPI
-	short OSRunNSDExt (Memory szServerName, short flags);
+	@UndocumentedAPI
+	short OSRunNSDExt (Memory szServerName, WORD flags);
 
 	void NIFGetViewRebuildDir(Memory retPathName, int BufferLength);
 
-	short NSFFormulaCompile(
+	STATUS NSFFormulaCompile(
 			Memory formulaName,
-			short formulaNameLength,
+			WORD formulaNameLength,
 			Memory formulaText,
-			short  formulaTextLength,
+			WORD  formulaTextLength,
 			DHANDLE.ByReference rethFormula,
-			ShortByReference retFormulaLength,
+			WORD.ByReference retFormulaLength,
 			ShortByReference retCompileError,
-			ShortByReference retCompileErrorLine,
-			ShortByReference retCompileErrorColumn,
-			ShortByReference retCompileErrorOffset,
-			ShortByReference retCompileErrorLength);
-	short NSFFormulaDecompile(
+			WORD.ByReference retCompileErrorLine,
+			WORD.ByReference retCompileErrorColumn,
+			WORD.ByReference retCompileErrorOffset,
+			WORD.ByReference retCompileErrorLength);
+	STATUS NSFFormulaDecompile(
 			Pointer pFormulaBuffer,
 			boolean fSelectionFormula,
 			DHANDLE.ByReference rethFormulaText,
-			ShortByReference retFormulaTextLength);
-	short NSFFormulaGetSizeP(Pointer ptr, ShortByReference retFormulaLength);
+			WORD.ByReference retFormulaTextLength);
+	STATUS NSFFormulaGetSizeP(Pointer ptr, WORD.ByReference retFormulaLength);
 
-	short NSFFormulaSummaryItem(DHANDLE.ByValue hFormula, Memory ItemName, short ItemNameLength);
-	short NSFFormulaMerge(
+	STATUS NSFFormulaSummaryItem(DHANDLE.ByValue hFormula, Memory ItemName, WORD ItemNameLength);
+	STATUS NSFFormulaMerge(
 			DHANDLE.ByValue hSrcFormula,
 			DHANDLE.ByValue hDestFormula);
-	short NSFComputeStart(
-			short Flags,
-			Pointer lpCompiledFormula,
-			DHANDLE.ByReference rethCompute);
-	short NSFComputeStop(DHANDLE.ByValue hCompute);
-	short NSFComputeEvaluate(
-			DHANDLE.ByValue hCompute,
-			DHANDLE.ByValue hNote,
-			DHANDLE.ByReference rethResult,
-			ShortByReference retResultLength,
-			IntByReference retNoteMatchesFormula,
-			IntByReference retNoteShouldBeDeleted,
-			IntByReference retNoteModified);
-  @UndocumentedAPI
-  short NSFComputeEvaluateExt(DHANDLE.ByValue hCompute,
-      DHANDLE.ByValue hNote,
-      DHANDLE.ByReference rethResult,
-      IntByReference retResultLength,
-      int allowDWordResults,
-      IntByReference retNoteMatchesFormula,
-      IntByReference retNoteShouldBeDeleted,
-      IntByReference retNoteModified);
+    STATUS NSFComputeStart(
+        WORD Flags,
+        Pointer lpCompiledFormula,
+        DHANDLE.ByReference rethCompute);
+	STATUS NSFComputeStop(DHANDLE.ByValue hCompute);
 
-  @UndocumentedAPI
-  void NSFComputeSetDisallowFlags (DHANDLE.ByValue hCompute, int dwFlags);
+    @UndocumentedAPI
+    STATUS NSFComputeEvaluateExt(DHANDLE.ByValue hCompute,
+        DHANDLE.ByValue hNote,
+        DHANDLE.ByReference rethResult,
+        IntByReference retResultLength,
+        int allowDWordResults,
+        IntByReference retNoteMatchesFormula,
+        IntByReference retNoteShouldBeDeleted,
+        IntByReference retNoteModified);
 
-  @UndocumentedAPI
-	short NSFFormulaAnalyze (DHANDLE.ByValue hFormula,
-	      IntByReference retAttributes,
-	      ShortByReference retSummaryNamesOffset);
+    @UndocumentedAPI
+    void NSFComputeSetDisallowFlags(DHANDLE.ByValue hCompute, int dwFlags);
 
-  @UndocumentedAPI
-	short NSFFormulaFunctions(NSFFORMFUNCPROC callback);
+    @UndocumentedAPI
+    STATUS NSFFormulaAnalyze(DHANDLE.ByValue hFormula,
+        IntByReference retAttributes,
+        WORD.ByReference retSummaryNamesOffset);
 
-  @UndocumentedAPI
-	short NSFFormulaCommands(NSFFORMCMDSPROC callback);
+    @UndocumentedAPI
+    STATUS NSFFormulaFunctions(NSFFORMFUNCPROC callback);
 
-  @UndocumentedAPI
-	Pointer NSFFindFormulaParameters(Memory pszString);
+    @UndocumentedAPI
+    STATUS NSFFormulaCommands(NSFFORMCMDSPROC callback);
 
-  @UndocumentedAPI
-	void DEBUGDumpHandleTable(int flags, short blkType);
+    @UndocumentedAPI
+    Pointer NSFFindFormulaParameters(Memory pszString);
+
+    @UndocumentedAPI
+    void DEBUGDumpHandleTable(int flags, WORD blkType);
 
 	short ListGetNumEntries(Pointer vList, int noteItem);
 
-	short ListGetText (Pointer pList,
+	STATUS ListGetText (Pointer pList,
 			boolean fPrefixDataType,
-			char entryNumber,
-			Memory retTextPointer,
-			ShortByReference retTextLength);
+			WORD entryNumber,
+			PointerByReference retTextPointer,
+			WORD.ByReference retTextLength);
+
+    STATUS ListGetText (ByteBuffer pList,
+            boolean fPrefixDataType,
+            WORD entryNumber,
+            PointerByReference retTextPointer,
+            WORD.ByReference retTextLength);
 
 	short ListGetSize(
 			Pointer pList,
@@ -504,174 +502,160 @@ public interface INotesCAPI extends Library {
 	void NSFItemQueryEx(
 			DHANDLE.ByValue note_handle,
 			NotesBlockIdStruct.ByValue item_bid,
-			Memory item_name,
-			short  return_buf_len,
-			ShortByReference name_len_ptr,
-			ShortByReference item_flags_ptr,
-			ShortByReference value_datatype_ptr,
+			ByteBuffer item_name,
+			WORD  return_buf_len,
+			WORD.ByReference name_len_ptr,
+			WORD.ByReference item_flags_ptr,
+			WORD.ByReference value_datatype_ptr,
 			Pointer value_bid_ptr,
 			IntByReference value_len_ptr,
 			ByteByReference retSeqByte,
 			ByteByReference retDupItemID);
-	
-	short NSFItemGetTextListEntry(
-			DHANDLE.ByValue note_handle,
-			Memory item_name,
-			short entry_position,
-			Memory entry_text,
-			short text_len);
 
 	short NSFNoteHasReadersField(DHANDLE.ByValue note_handle, NotesBlockIdStruct bhFirstReadersItem);
 
-	short NSFItemCopy(DHANDLE.ByValue note_handle, NotesBlockIdStruct.ByValue item_blockid);
-	short NSFItemCopyAndRename (DHANDLE.ByValue hNote, NotesBlockIdStruct.ByValue bhItem, Memory pszNewItemName);
+	STATUS NSFItemCopy(DHANDLE.ByValue note_handle, NotesBlockIdStruct.ByValue item_blockid);
+	STATUS NSFItemCopyAndRename (DHANDLE.ByValue hNote, NotesBlockIdStruct.ByValue bhItem, Memory pszNewItemName);
 
-	short NSFNoteDetachFile(DHANDLE.ByValue note_handle, NotesBlockIdStruct.ByValue item_blockid);
+	STATUS NSFNoteDetachFile(DHANDLE.ByValue note_handle, NotesBlockIdStruct.ByValue item_blockid);
 
-	short NSFDbReadObject(
+	STATUS NSFDbReadObject(
 			HANDLE.ByValue hDB,
 			int objectID,
 			int offset,
 			int length,
 			DHANDLE.ByReference rethBuffer);
-
-	short NSFDbAllocObject(
-			HANDLE.ByValue hDB,
-			int dwSize,
-			short Class,
-			short Privileges,
-			IntByReference retObjectID);
 	
 	@UndocumentedAPI
-	short NSFDbAllocObjectExtended2(HANDLE.ByValue cDB,
-			int size, short noteClass, short privs, short type, IntByReference rtnRRV);
+	STATUS NSFDbAllocObjectExtended2(HANDLE.ByValue cDB,
+			int size, WORD noteClass, WORD privs, WORD type, IntByReference rtnRRV);
 
-	short NSFDbWriteObject(
+	STATUS NSFDbWriteObject(
 			HANDLE.ByValue hDB,
 			int objectID,
 			DHANDLE.ByValue hBuffer,
 			int offset,
 			int length);
 	
-	short NSFDbFreeObject(
+	STATUS NSFDbFreeObject(
 			HANDLE.ByValue hDB,
 			int objectID);
 	
-	short NSFDbReallocObject(
+	STATUS NSFDbReallocObject(
 			HANDLE.ByValue hDB,
 			int objectID,
 			int newSize);
 
-	short NSFItemAppendObject(
+	STATUS NSFItemAppendObject(
 			DHANDLE.ByValue hNote,
-			short ItemFlags,
+			WORD ItemFlags,
 			Memory Name,
-			short NameLength,
+			WORD NameLength,
 			NotesBlockIdStruct.ByValue bhValue,
 			int ValueLength,
 			int fDealloc);
 	
-	short NSFDbGetObjectSize(
+	STATUS NSFDbGetObjectSize(
 			HANDLE.ByValue hDB,
 			int objectID,
-			short objectType,
+			WORD objectType,
 			IntByReference retSize,
 			ShortByReference retClass,
 			ShortByReference retPrivileges);
 
-	short NSFNoteCipherExtractWithCallback (DHANDLE.ByValue hNote, NotesBlockIdStruct.ByValue bhItem,
+	STATUS NSFNoteCipherExtractWithCallback (DHANDLE.ByValue hNote, NotesBlockIdStruct.ByValue bhItem,
 			int extractFlags, int hDecryptionCipher,
 			NotesCallbacks.NoteExtractCallback pNoteExtractCallback, Pointer pParam,
 			int Reserved, Pointer pReserved);
 
-	short NSFItemAppendByBLOCKID(
+	STATUS NSFItemAppendByBLOCKID(
 			DHANDLE.ByValue note_handle,
-			short item_flags,
+			WORD item_flags,
 			Memory item_name,
-			short name_len,
+			WORD name_len,
 			NotesBlockIdStruct.ByValue value_bid,
 			int value_len,
 			NotesBlockIdStruct item_bid_ptr);
 
-	short NSFItemAppend(
+	STATUS NSFItemAppend(
 	    DHANDLE.ByValue note_handle,
-	    short item_flags,
+	    WORD item_flags,
 	    Memory item_name,
-	    short name_len,
-	    short item_type,
+	    WORD name_len,
+	    WORD item_type,
 	    Pointer item_value,
 	    int value_len);
 
-	short NSFItemInfo(
+	STATUS NSFItemInfo(
 			DHANDLE.ByValue note_handle,
 			Memory item_name,
-			short  name_len,
+			WORD  name_len,
 			Pointer retbhItem,
-			ShortByReference retDataType,
+			WORD.ByReference retDataType,
 			Pointer retbhValue,
 			IntByReference retValueLength);
 
-	short NSFItemInfoNext(
+	STATUS NSFItemInfoNext(
 			DHANDLE.ByValue note_handle,
 			NotesBlockIdStruct.ByValue NextItem,
 			Memory item_name,
-			short  name_len,
+			WORD  name_len,
 			Pointer retbhItem,
-			ShortByReference retDataType,
+			WORD.ByReference retDataType,
 			Pointer retbhValue,
 			IntByReference retValueLength);
 
-	short NSFItemInfoPrev(
+	STATUS NSFItemInfoPrev(
 			DHANDLE.ByValue note_handle,
 			NotesBlockIdStruct.ByValue  CurrItem,
 			Memory item_name,
-			short  name_len,
+			WORD  name_len,
 			NotesBlockIdStruct item_blockid_ptr,
 			ShortByReference value_type_ptr,
 			NotesBlockIdStruct value_blockid_ptr,
 			IntByReference value_len_ptr);
 
-	short NSFItemDelete(
+	STATUS NSFItemDelete(
 			DHANDLE.ByValue note_handle,
 			Memory item_name,
 			short name_len);
 	
-	short NSFItemConvertToText(
-			DHANDLE.ByValue note_handle,
-			Memory item_name_ptr,
-			Memory text_buf_ptr,
-			short text_buf_len,
-			char separator);
-	
-	short NSFItemConvertValueToText(
-			short value_type,
-			NotesBlockIdStruct.ByValue value_bid,
-			int value_len,
-			Memory text_buf_ptr,
-			short text_buf_len,
-			char separator);
+    WORD NSFItemConvertToText(
+        DHANDLE.ByValue note_handle,
+        Memory item_name_ptr,
+        ByteBuffer text_buf_ptr,
+        WORD text_buf_len,
+        char separator);
+
+    WORD NSFItemConvertValueToText(
+        WORD value_type,
+        NotesBlockIdStruct.ByValue value_bid,
+        int value_len,
+        ByteBuffer text_buf_ptr,
+        WORD text_buf_len,
+        char separator);
 
 	boolean NSFNoteIsSignedOrSealed(DHANDLE.ByValue note_handle, ByteByReference signed_flag_ptr, ByteByReference sealed_flag_ptr);
 
 	@UndocumentedAPI
-	short NSFNoteExpand(DHANDLE.ByValue hNote);
-	short NSFNoteVerifySignature(
+	STATUS NSFNoteExpand(DHANDLE.ByValue hNote);
+	STATUS NSFNoteVerifySignature(
 			DHANDLE.ByValue hNote,
 			Memory SignatureItemName,
 			NotesTimeDateStruct retWhenSigned,
 			Memory retSigner,
 			Memory retCertifier);
-	short NSFNoteContract(DHANDLE.ByValue hNote);
+	STATUS NSFNoteContract(DHANDLE.ByValue hNote);
 
-	short NIFFindDesignNoteExt(HANDLE.ByValue hFile, Memory name, short noteClass, Memory pszFlagsPattern, IntByReference retNoteID, int options);
+	STATUS NIFFindDesignNoteExt(HANDLE.ByValue hFile, Memory name, WORD noteClass, Memory pszFlagsPattern, IntByReference retNoteID, int options);
 	
-	short NIFOpenCollection(HANDLE.ByValue hViewDB, HANDLE.ByValue hDataDB, int viewNoteID,
-			short openFlags, HANDLE.ByValue hUnreadList,
-			DHANDLE.ByReference rethCollection, DHANDLE.ByReference rethViewNote, Memory retViewUNID,
-			HANDLE.ByReference rethCollapsedList, HANDLE.ByReference rethSelectedList);
+    STATUS NIFOpenCollection(HANDLE.ByValue hViewDB, HANDLE.ByValue hDataDB, int viewNoteID,
+        WORD openFlags, HANDLE.ByValue hUnreadList,
+        DHANDLE.ByReference rethCollection, DHANDLE.ByReference rethViewNote, Memory retViewUNID,
+        HANDLE.ByReference rethCollapsedList, HANDLE.ByReference rethSelectedList);
 	
-	short NIFOpenCollectionWithUserNameList (HANDLE.ByValue hViewDB, HANDLE.ByValue hDataDB,
-			int viewNoteID, short openFlags,
+	STATUS NIFOpenCollectionWithUserNameList (HANDLE.ByValue hViewDB, HANDLE.ByValue hDataDB,
+			int viewNoteID, WORD openFlags,
 			DHANDLE.ByValue hUnreadList,
 			DHANDLE.ByReference rethCollection,
 			DHANDLE.ByReference rethViewNote, Memory retViewUNID,
@@ -679,14 +663,14 @@ public interface INotesCAPI extends Library {
 			DHANDLE.ByReference rethSelectedList,
 			DHANDLE.ByValue nameList);
 
-	void NIFGetLastModifiedTime(DHANDLE.ByValue hCollection, NotesTimeDateStruct retLastModifiedTime);
-  @UndocumentedAPI
-	void NIFGetLastAccessedTime(DHANDLE.ByValue hCollection, NotesTimeDateStruct retLastModifiedTime);
-	@UndocumentedAPI
-	void NIFGetNextDiscardTime(DHANDLE.ByValue hCollection, NotesTimeDateStruct retLastModifiedTime);
+    void NIFGetLastModifiedTime(DHANDLE.ByValue hCollection, ByteBuffer retLastModifiedTime);
+    @UndocumentedAPI
+    void NIFGetLastAccessedTime(DHANDLE.ByValue hCollection, ByteBuffer retLastModifiedTime);
 
-	short NIFGetCollation(DHANDLE.ByValue hCollection, ShortByReference retCollationNum);
-	short NIFSetCollation(DHANDLE.ByValue hCollection, short CollationNum);
+    @UndocumentedAPI
+    void NIFGetNextDiscardTime(DHANDLE.ByValue hCollection, ByteBuffer retLastModifiedTime);
+    STATUS NIFGetCollation(DHANDLE.ByValue hCollection, WORD.ByReference retCollationNum);
+    STATUS NIFSetCollation(DHANDLE.ByValue hCollection, WORD CollationNum);
 	/**
 	 * Retrieve detailed information about the collection itself, such as the number of documents
 	 * in the collection and the total size of the document entries in the collection.
@@ -694,150 +678,148 @@ public interface INotesCAPI extends Library {
 	 * @since Notes/Domino 4.0
 	 * @since 1.44.0
 	 */
-	short NIFGetCollectionData(DHANDLE.ByValue hCollection, DHANDLE.ByReference rethCollData);
-	short NIFUpdateCollection(DHANDLE.ByValue hCollection);
+    STATUS NIFGetCollectionData(DHANDLE.ByValue hCollection, DHANDLE.ByReference rethCollData);
+    STATUS NIFUpdateCollection(DHANDLE.ByValue hCollection);
 
 	@UndocumentedAPI
-	short NIFGetCollectionDocCountLW(DHANDLE.ByValue hCol, IntByReference pDocct);
+	STATUS NIFGetCollectionDocCountLW(DHANDLE.ByValue hCol, IntByReference pDocct);
 
-	short NIFFindByKeyExtended2 (DHANDLE.ByValue hCollection, Memory keyBuffer,
+	STATUS NIFFindByKeyExtended2 (DHANDLE.ByValue hCollection, Memory keyBuffer,
 			int findFlags,
 			int returnFlags,
 			NotesCollectionPositionStruct retIndexPos,
 			IntByReference retNumMatches,
-			ShortByReference retSignalFlags,
+			WORD.ByReference retSignalFlags,
 			DHANDLE.ByReference rethBuffer,
 			IntByReference retSequence);
 
-    short NIFFindByKeyExtended4 (DHANDLE.ByValue hCollection,
+	STATUS NIFFindByKeyExtended4 (DHANDLE.ByValue hCollection,
             Memory keyBuffer, int findFlags,
             int returnFlags,
             Memory pReserved,
             NotesCollectionPositionStruct retIndexPos,
-            IntByReference retNumMatches, ShortByReference retSignalFlags,
+            IntByReference retNumMatches, WORD.ByReference retSignalFlags,
             DHANDLE.ByReference rethBuffer, IntByReference retSequence,
             NotesCallbacks.NIFFindByKeyProc NIFFindByKeyCallback, NIFFindByKeyContextStruct Ctx, int dwTimeOutSec);
 	
-	short NIFFindByKey(DHANDLE.ByValue hCollection, Memory keyBuffer, short findFlags,
-			NotesCollectionPositionStruct retIndexPos, IntByReference retNumMatches);
-	short NIFFindByName(DHANDLE.ByValue hCollection, Memory name, short findFlags,
+	STATUS NIFFindByKey(DHANDLE.ByValue hCollection, Memory keyBuffer, WORD findFlags,
 			NotesCollectionPositionStruct retIndexPos, IntByReference retNumMatches);
 
-	short NSFDbModeGet(
+	STATUS NSFDbModeGet(
 			HANDLE.ByValue hDB,
 			ShortByReference retMode);
 
-	short NIFReadEntries(DHANDLE.ByValue hCollection, NotesCollectionPositionStruct indexPos, short skipNavigator,
+	STATUS NIFReadEntries(DHANDLE.ByValue hCollection, NotesCollectionPositionStruct indexPos, WORD skipNavigator,
 			int skipCount, short returnNavigator, int returnCount, int returnMask, DHANDLE.ByReference rethBuffer,
-			ShortByReference retBufferLength, IntByReference retNumEntriesSkipped, IntByReference retNumEntriesReturned,
-			ShortByReference retSignalFlags);
+			WORD.ByReference retBufferLength, IntByReference retNumEntriesSkipped, IntByReference retNumEntriesReturned,
+			WORD.ByReference retSignalFlags);
 
-	short NIFReadEntriesExt(DHANDLE.ByValue hCollection,
+	STATUS NIFReadEntriesExt(DHANDLE.ByValue hCollection,
 			NotesCollectionPositionStruct collectionPos,
-            short skipNavigator, int skipCount,
-            short returnNavigator, int returnCount, int returnMask,
+			WORD skipNavigator, int skipCount,
+			WORD returnNavigator, int returnCount, int returnMask,
             NotesTimeDateStruct diffTime, DHANDLE.ByValue diffIDTable, int columnNumber, int flags,
-            DHANDLE.ByReference rethBuffer, ShortByReference retBufferLength,
+            DHANDLE.ByReference rethBuffer, WORD.ByReference retBufferLength,
             IntByReference retNumEntriesSkipped, IntByReference retNumEntriesReturned,
-            ShortByReference retSignalFlags, NotesTimeDateStruct retDiffTime,
+            WORD.ByReference retSignalFlags, NotesTimeDateStruct retDiffTime,
             NotesTimeDateStruct retModifiedTime, IntByReference retSequence);
 
-  @UndocumentedAPI
-	short NSFSearchExtended3 (HANDLE.ByValue hDB, 
-			DHANDLE.ByValue hFormula, 
-			DHANDLE.ByValue hFilter, 
-			int filterFlags, 
-			Memory ViewTitle, 
-			int SearchFlags, 
-			int SearchFlags1, 
-			int SearchFlags2, 
-			int SearchFlags3, 
-			int SearchFlags4, 
-			short NoteClassMask, 
-			NotesTimeDateStruct Since, 
-			NotesCallbacks.NsfSearchProc EnumRoutine,
-			Pointer EnumRoutineParameter, 
-			NotesTimeDateStruct retUntil, 
-			DHANDLE.ByValue namelist);
+    @UndocumentedAPI
+    STATUS NSFSearchExtended3(HANDLE.ByValue hDB,
+        DHANDLE.ByValue hFormula,
+        DHANDLE.ByValue hFilter,
+        int filterFlags,
+        Memory ViewTitle,
+        int SearchFlags,
+        int SearchFlags1,
+        int SearchFlags2,
+        int SearchFlags3,
+        int SearchFlags4,
+        WORD NoteClassMask,
+        NotesTimeDateStruct Since,
+        NotesCallbacks.NsfSearchProc EnumRoutine,
+        Pointer EnumRoutineParameter,
+        NotesTimeDateStruct retUntil,
+        DHANDLE.ByValue namelist);
 
-	short NIFGetIDTableExtended(DHANDLE.ByValue hCollection, short navigator, short Flags, DHANDLE.ByValue hIDTable);
+    STATUS NIFGetIDTableExtended(DHANDLE.ByValue hCollection, WORD navigator, WORD Flags, DHANDLE.ByValue hIDTable);
 	
 	short NSFDbIsRemote(HANDLE.ByValue hDb);
 
-	short NSFDbGetBuildVersion(HANDLE.ByValue hDB, ShortByReference retVersion);
+	STATUS NSFDbGetBuildVersion(HANDLE.ByValue hDB, WORD.ByReference retVersion);
 
-	short NSFDbLocateByReplicaID(
+	STATUS NSFDbLocateByReplicaID(
 			HANDLE.ByValue hDB,
 			NotesTimeDateStruct ReplicaID,
 			Memory retPathName,
-			short PathMaxLen);
+			WORD PathMaxLen);
 	
-	short NSFDbReadACL(
+	STATUS NSFDbReadACL(
 			HANDLE.ByValue hDB,
 			DHANDLE.ByReference rethACL);
 	
-	short NSFDbStoreACL(
+	STATUS NSFDbStoreACL(
 			HANDLE.ByValue hDB,
 			DHANDLE.ByValue hACL,
 			int ObjectID,
-			short Method);
+			WORD Method);
 	
-	short ACLLookupAccess(
+	STATUS ACLLookupAccess(
 			DHANDLE.ByValue hACL,
 			Pointer pNamesList,
-			ShortByReference retAccessLevel,
+			WORD.ByReference retAccessLevel,
 			Memory retPrivileges,
-			ShortByReference retAccessFlags,
+			WORD.ByReference retAccessFlags,
 			DHANDLE.ByReference rethPrivNames);
 	
-	short ACLSetAdminServer(
+	STATUS ACLSetAdminServer(
 			DHANDLE.ByValue hACL,
 			Memory ServerName);
 	
-	short ACLGetAdminServer(
+	STATUS ACLGetAdminServer(
 			DHANDLE.ByValue hACL,
 			Memory retServerName);
 	
-	short ACLGetPrivName(
+	STATUS ACLGetPrivName(
 			DHANDLE.ByValue hACL,
-			short PrivNum,
+			WORD PrivNum,
 			Memory retPrivName);
 	
-	short ACLSetPrivName(
+	STATUS ACLSetPrivName(
 			DHANDLE.ByValue hACL,
-			short PrivNum,
+			WORD PrivNum,
 			Memory privName);
 	
-	short ACLAddEntry(
+	STATUS ACLAddEntry(
 			DHANDLE.ByValue hACL,
 			Memory name,
-			short AccessLevel,
+			WORD AccessLevel,
 			Memory privileges,
-			short AccessFlags);
+			WORD AccessFlags);
 	
-	short ACLDeleteEntry(
+	STATUS ACLDeleteEntry(
 			DHANDLE.ByValue hACL,
 			Memory name);
 	
-	short ACLUpdateEntry(
+	STATUS ACLUpdateEntry(
 			DHANDLE.ByValue hACL,
 			Memory name,
-			short updateFlags,
+			WORD updateFlags,
 			Memory newName,
-			short newAccessLevel,
+			WORD newAccessLevel,
 			Memory newPrivileges,
-			short newAccessFlags);
+			WORD newAccessFlags);
 	
-	short ACLEnumEntries(
+	STATUS ACLEnumEntries(
 			DHANDLE.ByValue hACL,
 			ACLENTRYENUMFUNC EnumFunc,
 			Pointer EnumFuncParam);
 	
-	short ACLSetFlags(
+	STATUS ACLSetFlags(
 			DHANDLE.ByValue hACL,
 			int Flags);
 	
-	short ACLGetFlags(
+	STATUS ACLGetFlags(
 			DHANDLE.ByValue hACL,
 			IntByReference retFlags);
 
@@ -846,43 +828,43 @@ public interface INotesCAPI extends Library {
 	// * dxl.h
 	// *******************************************************************************
 	
-	short DXLCreateExporter(
+	STATUS DXLCreateExporter(
 			IntByReference prethDXLExport);
 	void DXLDeleteExporter(
 			int hDXLExport);
-	short DXLExportACL(
+	STATUS DXLExportACL(
 			int hDXLExport,
 			NotesCallbacks.XML_WRITE_FUNCTION pDXLWriteFunc,
 			HANDLE.ByValue hDB,
 			Pointer pExAction);
-	short DXLExportDatabase(
+	STATUS DXLExportDatabase(
 			int hDXLExport,
 			NotesCallbacks.XML_WRITE_FUNCTION pDXLWriteFunc,
 			HANDLE.ByValue hDB,
 			Pointer pExAction);
-	short DXLExportIDTable(
+	STATUS DXLExportIDTable(
 			int hDXLExport,
 			NotesCallbacks.XML_WRITE_FUNCTION pDXLWriteFunc,
 			HANDLE.ByValue hDB,
 			DHANDLE.ByValue hIDTable,
 			Pointer pExAction);
-	short DXLExportNote(
+	STATUS DXLExportNote(
 			int hDXLExport,
 			NotesCallbacks.XML_WRITE_FUNCTION pDXLWriteFunc,
 			DHANDLE.ByValue hNote,
 			Pointer pExAction);
 	boolean DXLExportWasErrorLogged(
 			int hDXLExport);
-	short DXLGetExporterProperty(
+	STATUS DXLGetExporterProperty(
 			int hDXLExport,
 			int prop,
 			Pointer retPropValue);
-	short DXLSetExporterProperty(
+	STATUS DXLSetExporterProperty(
 			int hDXLExport,
 			int prop,
 			Pointer propValue);
 	
-	short DXLCreateImporter(
+	STATUS DXLCreateImporter(
 			IntByReference prethDXLImport);
 	void DXLDeleteImporter(
 			int hDXLImport);
@@ -890,41 +872,42 @@ public interface INotesCAPI extends Library {
 			int hDxlImporter,
 			int prop,
 			Pointer retPropValue);
-	short DXLImport(
+	STATUS DXLImport(
 			int hDXLImport,
 			NotesCallbacks.XML_READ_FUNCTION pDXLReaderFunc,
 			HANDLE.ByValue hDB,
 			Pointer pImAction);
 	boolean DXLImportWasErrorLogged(
 			int hDXLImport);
-	short DXLSetImporterProperty(
+	STATUS DXLSetImporterProperty(
 			int hDXLImport,
 			int prop,
 			Pointer propValue);
-	/**
-	 * Copys the ACL in hList into hNewList.
-	 * Unlocks, then locks both handles.
-	 * Allocates memory for the copied ACL in hNewList
-	 * 
-	 * @param hList the source list to copy
-	 * @param hNewList a handle pointer to house the new copy
-	 * @return the result status
-	 */ 
-  @UndocumentedAPI
-	short ACLCopy(DHANDLE.ByValue hList, DHANDLE.ByReference hNewList);
 
-	short ACLCreate(DHANDLE.ByReference rethACL);
-	
-	short CompoundTextCreate(
-			DHANDLE.ByValue hNote,
-			Memory pszItemName,
-			DHANDLE.ByReference phCompound);
+    /**
+     * Copies the ACL in hList into hNewList.
+     * Unlocks, then locks both handles.
+     * Allocates memory for the copied ACL in hNewList
+     * 
+     * @param hList the source list to copy
+     * @param hNewList a handle pointer to house the new copy
+     * @return the result status
+     */
+    @UndocumentedAPI
+    STATUS ACLCopy(DHANDLE.ByValue hList, DHANDLE.ByReference hNewList);
+
+    STATUS ACLCreate(DHANDLE.ByReference rethACL);
+
+    STATUS CompoundTextCreate(
+        DHANDLE.ByValue hNote,
+        Memory pszItemName,
+        DHANDLE.ByReference phCompound);
 
 	Pointer OSGetLMBCSCLS();
 
 	void CompoundTextInitStyle(NotesCompoundStyleStruct style);
 
-	short CompoundTextDefineStyle(
+	STATUS CompoundTextDefineStyle(
 			DHANDLE.ByValue hCompound,
 			Memory pszStyleName,
 			NotesCompoundStyleStruct pDefinition,
@@ -933,7 +916,7 @@ public interface INotesCAPI extends Library {
 	void CompoundTextDiscard(
 			DHANDLE.ByValue hCompound);
 
-	short CompoundTextAddTextExt(
+	STATUS CompoundTextAddTextExt(
 			DHANDLE.ByValue hCompound,
 			int dwStyleID,
 			int FontID,
@@ -943,12 +926,12 @@ public interface INotesCAPI extends Library {
 			int dwFlags,
 			Pointer pInfo);
 
-	short CompoundTextAddCDRecords(
+	STATUS CompoundTextAddCDRecords(
 			DHANDLE.ByValue hCompound,
 			Pointer pvRecord,
 			int dwRecordLength);
 
-	short CompoundTextAddDocLink(
+	STATUS CompoundTextAddDocLink(
 			DHANDLE.ByValue hCompound,
 			NotesTimeDateStruct.ByValue DBReplicaID,
 			NotesUniversalNoteIdStruct.ByValue ViewUNID,
@@ -956,61 +939,57 @@ public interface INotesCAPI extends Library {
 			Memory pszComment,
 			int dwFlags);
 
-	short CompoundTextAssimilateItem(
+	STATUS CompoundTextAssimilateItem(
 			DHANDLE.ByValue hCompound,
 			DHANDLE.ByValue hNote,
 			Memory pszItemName,
 			int dwFlags);
 
-	short CompoundTextClose(
+	STATUS CompoundTextClose(
 			DHANDLE.ByValue hCompound,
 			DHANDLE.ByReference phReturnBuffer,
 			IntByReference pdwReturnBufferSize,
 			Memory pchReturnFile,
-			short wReturnFileNameSize);
+			WORD wReturnFileNameSize);
 
 	boolean IsRunAsWebUser(DHANDLE.ByValue hAgent);
-	short AgentOpen (HANDLE.ByValue hDB, int AgentNoteID, DHANDLE.ByReference rethAgent);
+	STATUS AgentOpen (HANDLE.ByValue hDB, int AgentNoteID, DHANDLE.ByReference rethAgent);
 	void AgentClose (DHANDLE.ByValue hAgent);
-	short AgentCreateRunContext (DHANDLE.ByValue hAgent,
-			 Pointer pReserved,
-			 int dwFlags,
-			 DHANDLE.ByReference rethContext);
 
-	short AgentCreateRunContextExt (DHANDLE.ByValue hAgent, Pointer pReserved, int pOldContext, int dwFlags, DHANDLE.ByReference rethContext);
-	short AgentSetDocumentContext(DHANDLE.ByValue hAgentCtx, DHANDLE.ByValue hNote);
-	short AgentSetTimeExecutionLimit(DHANDLE.ByValue hAgentCtx, int timeLimit);
+	STATUS AgentCreateRunContextExt (DHANDLE.ByValue hAgent, Pointer pReserved, int pOldContext, int dwFlags, DHANDLE.ByReference rethContext);
+	STATUS AgentSetDocumentContext(DHANDLE.ByValue hAgentCtx, DHANDLE.ByValue hNote);
+	STATUS AgentSetTimeExecutionLimit(DHANDLE.ByValue hAgentCtx, int timeLimit);
 	boolean AgentIsEnabled(DHANDLE.ByValue hAgent);
 	
 	void SetParamNoteID(DHANDLE.ByValue hAgentCtx, int noteId);
 	
-	short AgentRedirectStdout(DHANDLE.ByValue hAgentCtx, short redirType);
+	STATUS AgentRedirectStdout(DHANDLE.ByValue hAgentCtx, WORD redirType);
 	void AgentQueryStdoutBuffer(DHANDLE.ByValue hAgentCtx, DHANDLE.ByReference retHdl, IntByReference retSize);
 	void AgentDestroyRunContext (DHANDLE.ByValue hAgentCtx);
-	short AgentRun (DHANDLE.ByValue hAgent,
+	STATUS AgentRun (DHANDLE.ByValue hAgent,
 			DHANDLE.ByValue hAgentCtx,
 			DHANDLE.ByValue hSelection,
 			int dwFlags);
 	
-	short AgentSetHttpStatusCode(DHANDLE.ByValue hAgentCtx, int httpStatus);
+	STATUS AgentSetHttpStatusCode(DHANDLE.ByValue hAgentCtx, int httpStatus);
 	
-	short ClientRunServerAgent(HANDLE.ByValue hdb, int nidAgent, int nidParamDoc,
+	STATUS ClientRunServerAgent(HANDLE.ByValue hdb, int nidAgent, int nidParamDoc,
 			int bForeignServer, int bSuppressPrintToConsole);
 
-	short MQCreate(Memory queueName, short quota, int options);
-	short MQOpen(Memory queueName, int options, IntByReference retQueue);
-	short MQClose(int queue, int options);
-	short MQPut(int queue, short priority, Pointer buffer, short length, int options);
-	short MQGet(int queue, Pointer buffer, short bufLength, int options, int timeout, ShortByReference retMsgLength);
+	STATUS MQCreate(Memory queueName, WORD quota, int options);
+	STATUS MQOpen(Memory queueName, int options, IntByReference retQueue);
+	STATUS MQClose(int queue, int options);
+	STATUS MQPut(int queue, WORD priority, Pointer buffer, WORD length, int options);
+	STATUS MQGet(int queue, Pointer buffer, WORD bufLength, int options, int timeout, WORD.ByReference retMsgLength);
 	void MQPutQuitMsg(int queue);
 	boolean MQIsQuitPending(int queue);
-	short MQScan(int queue, Pointer buffer, short bufLength, int options, NotesCallbacks.MQScanCallback actionRoutine,
-			Pointer ctx, ShortByReference retMsgLength);
+	STATUS MQScan(int queue, Pointer buffer, WORD bufLength, int options, NotesCallbacks.MQScanCallback actionRoutine,
+			Pointer ctx, WORD.ByReference retMsgLength);
 	
-	short MMCreateConvControls(
+	STATUS MMCreateConvControls(
 			PointerByReference phCC);
 
-	short MMDestroyConvControls(
+	STATUS MMDestroyConvControls(
 			Pointer hCC);
 	
 	void MMConvDefaults(
@@ -1021,7 +1000,7 @@ public interface INotesCAPI extends Library {
 	
 	void MMSetAttachEncoding(
 			Pointer hCC,
-			short wAttachEncoding);
+			WORD wAttachEncoding);
 	
 	void MMSetDropItems(
 			Pointer hCC,
@@ -1039,7 +1018,7 @@ public interface INotesCAPI extends Library {
 	
 	void MMSetPointSize(
 			Pointer hCC,
-			short wPointSize);
+			WORD wPointSize);
 
 	short MMGetPointSize(
 			Pointer hCC);
@@ -1049,7 +1028,7 @@ public interface INotesCAPI extends Library {
 	
 	void MMSetTypeFace(
 			Pointer hCC,
-			short wTypeFace);
+			WORD wTypeFace);
 
 	void MMSetAddItems(
 			Pointer hCC,
@@ -1060,14 +1039,14 @@ public interface INotesCAPI extends Library {
 	
 	void MMSetMessageContentEncoding(
 			Pointer hCC,
-			short wMessageContentEncoding);
+			WORD wMessageContentEncoding);
 
 	short MMGetMessageContentEncoding(
 			Pointer hCC);
 	
 	void MMSetReadReceipt(
 			Pointer hCC,
-			short wReadReceipt);
+			WORD wReadReceipt);
 
 	short MMGetReadReceipt(
 			Pointer hCC);
@@ -1105,138 +1084,132 @@ public interface INotesCAPI extends Library {
 			int uiMaxLineSize,
 			Pointer hMIMEStream);
 
-	short MIMEStreamItemize(
+	STATUS MIMEStreamItemize(
 			DHANDLE.ByValue hNote,
 			Memory pchItemName,
-			short wItemNameLen,
+			WORD wItemNameLen,
 			int dwFlags,
 			Pointer hMIMEStream);
 	
-	short MIMEStreamOpen(
+	STATUS MIMEStreamOpen(
 			DHANDLE.ByValue hNote,
 			Memory pchItemName,
-			short wItemNameLen,
+			WORD wItemNameLen,
 			int dwOpenFlags,
 			PointerByReference rethMIMEStream);
 
-	short MIMEConvertCDParts(
+	STATUS MIMEConvertCDParts(
 			DHANDLE.ByValue hNote,
 			boolean bCanonical,
 			boolean bIsMIME,
 			Pointer hCC);
 	
-	short MIMEConvertRFC822TextItems(
+	STATUS MIMEConvertRFC822TextItems(
 	    DHANDLE.ByValue hNote,
 	    boolean bCanonical);
 	
-	short MIMEConvertRFC822TextItemByBLOCKID(
+	STATUS MIMEConvertRFC822TextItemByBLOCKID(
 			DHANDLE.ByValue hNote,
 			NotesBlockIdStruct.ByValue bhItem,
 			NotesBlockIdStruct.ByValue bhValue);
-	
-	short MIMEItemNameToHeaderName(
-			short wMessageType,
-			Memory pszItemName,
-			Memory retszHeaderName,
-			short wHeaderNameSize,
-			ShortByReference retwHeaderType);
 
-	short NSFProfileOpen(
+	STATUS NSFProfileOpen(
 			HANDLE.ByValue hDB,
 			Memory ProfileName,
-			short ProfileNameLength,
+			WORD ProfileNameLength,
 			Memory UserName,
-			short UserNameLength,
-			short CopyProfile,
+			WORD UserNameLength,
+			WORD CopyProfile,
 			DHANDLE.ByReference rethProfileNote);
-	short NSFProfileUpdate(
+	STATUS NSFProfileUpdate(
 			DHANDLE.ByValue hProfile,
 			Memory ProfileName,
-			short ProfileNameLength,
+			WORD ProfileNameLength,
 			Memory UserName,
-			short UserNameLength);
-	short NSFProfileSetField(
+			WORD UserNameLength);
+	STATUS NSFProfileSetField(
 			HANDLE.ByValue hDB,
 			Memory ProfileName,
-			short ProfileNameLength,
+			WORD ProfileNameLength,
 			Memory UserName,
-			short UserNameLength,
+			WORD UserNameLength,
 			Memory FieldName,
-			short FieldNameLength,
-			short Datatype,
+			WORD FieldNameLength,
+			WORD Datatype,
 			Pointer Value,
 			int ValueLength);
-	short NSFProfileDelete(
+	STATUS NSFProfileDelete(
 			HANDLE.ByValue hDB,
 			Memory ProfileName,
-			short ProfileNameLength,
+			WORD ProfileNameLength,
 			Memory UserName,
-			short UserNameLength);
+			WORD UserNameLength);
 
-	short NSFProfileEnum(
+	STATUS NSFProfileEnum(
 			HANDLE.ByValue hDB,
 			Memory ProfileName,
-			short ProfileNameLength,
+			WORD ProfileNameLength,
 			NotesCallbacks.NSFPROFILEENUMPROC Callback,
 			Pointer CallbackCtx,
 			int Flags);
 	
-	short NSFDbGetMultNoteInfoByUNID(
+	STATUS NSFDbGetMultNoteInfoByUNID(
 			HANDLE.ByValue hDB,
-			short Count,
-			short Options,
+			WORD Count,
+			WORD Options,
 			DHANDLE.ByValue hInBuf,
 			IntByReference retSize,
 			DHANDLE.ByReference rethOutBuf);
 
-	short NSFDbGetMultNoteInfo(
+	STATUS NSFDbGetMultNoteInfo(
 			HANDLE.ByValue  hDb,
-			short  Count,
-			short  Options,
+			WORD  Count,
+			WORD  Options,
 			DHANDLE.ByValue hInBuf,
 			IntByReference retSize,
 			DHANDLE.ByReference rethOutBuf);
 
-	short NSFDbGetNoteInfoExt(
+	STATUS NSFDbGetNoteInfoExt(
 			HANDLE.ByValue hDB,
 			int  NoteID,
 			Pointer retNoteOID,
 			NotesTimeDateStruct retModified,
-			ShortByReference retNoteClass,
+			WORD.ByReference retNoteClass,
 			NotesTimeDateStruct retAddedToFile,
-			ShortByReference retResponseCount,
+			WORD.ByReference retResponseCount,
 			IntByReference retParentNoteID);
 
-  @UndocumentedAPI
-	short NSFDbLargeSummaryEnabled(HANDLE.ByValue hDB);
+    @UndocumentedAPI
+    short NSFDbLargeSummaryEnabled(HANDLE.ByValue hDB);
 
-  @UndocumentedAPI
-	short NSFDbGetOptionsExt(HANDLE.ByValue hDB, Memory retDbOptions);
-  @UndocumentedAPI
-	short NSFDbSetOptionsExt(HANDLE.ByValue hDB, Memory dbOptions, Memory mask);
+    @UndocumentedAPI
+    STATUS NSFDbGetOptionsExt(HANDLE.ByValue hDB, Memory retDbOptions);
+    @UndocumentedAPI
+    STATUS NSFDbSetOptionsExt(HANDLE.ByValue hDB, Memory dbOptions, Memory mask);
 
-	short NSFDbIsLocallyEncrypted(HANDLE.ByValue hDB, IntByReference retVal);
+    STATUS NSFDbIsLocallyEncrypted(HANDLE.ByValue hDB, IntByReference retVal);
 
-	short FTGetLastIndexTime(HANDLE.ByValue hDB, NotesTimeDateStruct retTime);
-	short FTDeleteIndex(HANDLE.ByValue hDB);
+    STATUS FTGetLastIndexTime(HANDLE.ByValue hDB, NotesTimeDateStruct retTime);
+    STATUS FTDeleteIndex(HANDLE.ByValue hDB);
 
 	@UndocumentedAPI
-	short NSFDbGetNamedObjectID(HANDLE.ByValue hDB, short NameSpace,
-            Memory Name, short NameLength,
+	STATUS NSFDbGetNamedObjectID(HANDLE.ByValue hDB, WORD NameSpace,
+            Memory Name, WORD NameLength,
             IntByReference rtnObjectID);
 
-  @UndocumentedAPI
-  short NSFGetNamedObjects(HANDLE.ByValue hDb, short Namespace, IntByReference rethBuffer, IntByReference retBufferLength);
+    @UndocumentedAPI
+    STATUS NSFGetNamedObjects(HANDLE.ByValue hDb, WORD Namespace, IntByReference rethBuffer,
+        IntByReference retBufferLength);
 
-	short NSFNoteAttachFile(
+    STATUS NSFNoteAttachFile(
 			DHANDLE.ByValue note_handle,
 			Memory item_name,
-			short item_name_length,
+			WORD item_name_length,
 			Memory file_name,
 			Memory orig_path_name,
-			short encoding_type);
+			WORD encoding_type);
 
-	short NSFDbNoteLock(
+	STATUS NSFDbNoteLock(
 			HANDLE.ByValue hDB,
 			int NoteID,
 			int Flags,
@@ -1244,12 +1217,12 @@ public interface INotesCAPI extends Library {
 			DHANDLE.ByReference rethLockers,
 			IntByReference retLength);
 	
-	short NSFDbNoteUnlock(
+	STATUS NSFDbNoteUnlock(
 			HANDLE.ByValue hDB,
 			int NoteID,
 			int Flags);
 
-	short NSFNoteOpenWithLock(
+	STATUS NSFNoteOpenWithLock(
 			HANDLE.ByValue hDB,
 			int NoteID,
 			int LockFlags,
@@ -1263,27 +1236,27 @@ public interface INotesCAPI extends Library {
 	short NSFNoteHasMIME(DHANDLE.ByValue hNote);
 	short NSFNoteHasMIMEPart(DHANDLE.ByValue hNote);
 
-	short NSFDbCreateAndCopyExtended(
+	STATUS NSFDbCreateAndCopyExtended(
 			Memory srcDb,
 			Memory dstDb,
-			short NoteClass,
-			short limit,
+			WORD NoteClass,
+			WORD limit,
 			int flags,
 			DHANDLE.ByValue hNames,
 			HANDLE.ByReference hNewDb);
 
-	short NIFCloseCollection(DHANDLE.ByValue hCollection);
+	STATUS NIFCloseCollection(DHANDLE.ByValue hCollection);
 
-	short NSFDbOpenTemplateExtended(
+	STATUS NSFDbOpenTemplateExtended(
 			Memory PathName,
-			short Options,
+			WORD Options,
 			DHANDLE hNames,
 			NotesTimeDateStruct ModifiedTime,
 			HANDLE.ByReference rethDB,
 			NotesTimeDateStruct retDataModified,
 			NotesTimeDateStruct retNonDataModified);
 
-	short NSFQueryDBExt2(HANDLE.ByValue hDb, Memory query, int qlen, int flags,
+	STATUS NSFQueryDBExt2(HANDLE.ByValue hDb, Memory query, int qlen, int flags,
 			int maxDocsScanned, int maxEntriesScanned, int maxMsecs,
 			DHANDLE.ByReference retResults, IntByReference retError, IntByReference retExplain,
 			int hQArgList);
@@ -1296,104 +1269,104 @@ public interface INotesCAPI extends Library {
 	 * @return NOERROR - On success. ERR_MISC_INVALID_ARGS - Invalid arguments.
 	 *         ERR_MEMORY - Memory failure
 	 */
-	short NSFQueryDBAddArgs(QuepArgVal pArg, IntByReference phQargList);
+	STATUS NSFQueryDBAddArgs(QuepArgVal pArg, IntByReference phQargList);
 
-	short FTOpenSearch(DHANDLE.ByReference rethSearch);
+	STATUS FTOpenSearch(DHANDLE.ByReference rethSearch);
 
-	short FTSearchExt(
+	STATUS FTSearchExt(
 			HANDLE.ByValue hDB,
 			DHANDLE.ByReference phSearch,
 			DHANDLE.ByValue hColl,
 			Memory Query,
 			int Options,
-			short Limit,
+			WORD Limit,
 			DHANDLE.ByValue hIDTable,
 			IntByReference retNumDocs,
 			DHANDLE.ByReference Reserved,
 			DHANDLE.ByReference rethResults,
 			IntByReference retNumHits,
 			int Start,
-			short Count,
-			short Arg,
+			WORD Count,
+			WORD Arg,
 			DHANDLE.ByValue hNames);
 
-	short FTCloseSearch(
+	STATUS FTCloseSearch(
 			DHANDLE.ByValue hSearch);
 	
-  @UndocumentedAPI
-	short NSFDesignHarvest (HANDLE.ByValue hDB, boolean rebuild);
+    @UndocumentedAPI
+    STATUS NSFDesignHarvest(HANDLE.ByValue hDB, boolean rebuild);
 
-	short FTIndex(HANDLE.ByValue hDB, short options, Memory stopFile, NotesFTIndexStatsStruct retStats);
+    STATUS FTIndex(HANDLE.ByValue hDB, WORD options, Memory stopFile, NotesFTIndexStatsStruct retStats);
 
 	@UndocumentedAPI
-	short ClientFTIndexRequest(HANDLE.ByValue hDB);
+	STATUS ClientFTIndexRequest(HANDLE.ByValue hDB);
 
 	// *******************************************************************************
 	// * htmlapi.h
 	// *******************************************************************************
 	
-	short HTMLProcessInitialize();
+	STATUS HTMLProcessInitialize();
 	void HTMLProcessTerminate();
 	
-	short NSFDbGetModifiedNoteTable(HANDLE.ByValue hDB, short NoteClassMask,
+	STATUS NSFDbGetModifiedNoteTable(HANDLE.ByValue hDB, WORD NoteClassMask,
 			NotesTimeDateStruct.ByValue Since, NotesTimeDateStruct.ByReference retUntil,
 			DHANDLE.ByReference rethTable);
 
-	@UndocumentedAPI
-	short NSFDbGetModifiedNotesInfo(HANDLE.ByValue hDB,		/* Database handle */
-            short noteClass,	/* 0 == default == NOTE_CLASS_DOCUMENT; */
-            int infoRequestedFlags, /* Additional Info requested. DB_GET_MODIFIED_INFO_TRU for now */	
-            NotesTimeDateStruct.ByValue Since,	/* Return "elements" from this timedate forward, TIMEDATE_WILDCARD */
-            IntByReference arrayCount,		/* total count of "elements" in the array */
-            NotesTimeDateStruct.ByReference retUntil, 		/* oldest modified/created value in this set.  */
-            IntByReference retmhArray	/* Array of DB_MODIFIED_INFO_ELEMENTS */
-            );
+    @UndocumentedAPI
+    STATUS NSFDbGetModifiedNotesInfo(HANDLE.ByValue hDB,		/* Database handle */
+	    WORD noteClass,	/* 0 == default == NOTE_CLASS_DOCUMENT; */
+	    int infoRequestedFlags, /* Additional Info requested. DB_GET_MODIFIED_INFO_TRU for now */	
+	    NotesTimeDateStruct.ByValue Since,	/* Return "elements" from this timedate forward, TIMEDATE_WILDCARD */
+	    IntByReference arrayCount,		/* total count of "elements" in the array */
+	    NotesTimeDateStruct.ByReference retUntil, 		/* oldest modified/created value in this set.  */
+	    IntByReference retmhArray	/* Array of DB_MODIFIED_INFO_ELEMENTS */
+	    );
 	
-	short NSFDbModifiedTimeByName(
+	STATUS NSFDbModifiedTimeByName(
 	  Memory DbName,
 	  NotesTimeDateStruct.ByReference retDataModified,
 	  NotesTimeDateStruct.ByReference retNonDataModified
 	);
 
-  short NIFUpdateFilters (DHANDLE.ByValue hCollection, short ModifyFlags);
+	STATUS NIFUpdateFilters (DHANDLE.ByValue hCollection, WORD ModifyFlags);
 
-	short NIFLocateNote (DHANDLE.ByValue hCollection, NotesCollectionPositionStruct indexPos, int noteID);
+	STATUS NIFLocateNote (DHANDLE.ByValue hCollection, NotesCollectionPositionStruct indexPos, int noteID);
 
-	short FolderCreate(
+	STATUS FolderCreate(
 			HANDLE.ByValue hDataDB,
 			HANDLE.ByValue hFolderDB,
 			int FormatNoteID,
 			HANDLE.ByValue hFormatDB,
 			Memory pszName,
-			short wNameLen,
+			WORD wNameLen,
 			int FolderType,
 			int dwFlags,
 			IntByReference pNoteID);
 	
-	short FolderRename(
+	STATUS FolderRename(
 			HANDLE.ByValue hDataDB,
 			HANDLE.ByValue  hFolderDB,
 			int FolderNoteID,
 			Memory pszName,
-			short wNameLen,
+			WORD wNameLen,
 			int dwFlags);
 
-	short FolderDelete(
+	STATUS FolderDelete(
 			HANDLE.ByValue  hDataDB,
 			HANDLE.ByValue  hFolderDB,
 			int FolderNoteID,
 			int dwFlags);
 	
-	short FolderCopy(
+	STATUS FolderCopy(
 			HANDLE.ByValue  hDataDB,
 			HANDLE.ByValue  hFolderDB,
 			int FolderNoteID,
 			Memory pszName,
-			short wNameLen,
+			WORD wNameLen,
 			int dwFlags,
 			IntByReference pNewNoteID);
 	
-	short FolderMove(
+	STATUS FolderMove(
 			HANDLE.ByValue hDataDB,
 			HANDLE.ByValue hFolderDB,
 			int FolderNoteID,
@@ -1401,74 +1374,66 @@ public interface INotesCAPI extends Library {
 			int ParentNoteID,
 			int dwFlags);
 
-	short FolderDocAdd(
+	STATUS FolderDocAdd(
 			HANDLE.ByValue  hDataDB,
 			HANDLE.ByValue  hFolderDB,
 			int  FolderNoteID,
 			DHANDLE.ByValue hTable,
 			int  dwFlags);
-	short FolderDocCount(
+	STATUS FolderDocCount(
 			HANDLE.ByValue  hDataDB,
 			HANDLE.ByValue  hFolderDB,
 			int  FolderNoteID,
 			int dwFlags,
 			IntByReference pdwNumDocs);
-	short FolderDocRemove(
+	STATUS FolderDocRemove(
 			HANDLE.ByValue  hDataDB,
 			HANDLE.ByValue  hFolderDB,
 			int  FolderNoteID,
 			DHANDLE.ByValue hTable,
 			int dwFlags);
-	short FolderDocRemoveAll(
+	STATUS FolderDocRemoveAll(
 			HANDLE.ByValue  hDataDB,
 			HANDLE.ByValue  hFolderDB,
 			int  FolderNoteID,
 			int dwFlags);
 
-	short NSFFolderGetIDTable(
+	STATUS NSFFolderGetIDTable(
 			HANDLE.ByValue  hViewDB,
 			HANDLE.ByValue hDataDB,
 			int  viewNoteID,
 			int  flags,
 			DHANDLE.ByReference hTable);
 
-	short NSFNoteSign(DHANDLE.ByValue hNote);
-	short NSFNoteSignExt3(DHANDLE.ByValue hNote, 
+	STATUS NSFNoteSign(DHANDLE.ByValue hNote);
+	STATUS NSFNoteSignExt3(DHANDLE.ByValue hNote, 
 			Pointer hKFC,
 			Memory SignatureItemName,
-			short ItemCount, DHANDLE.ByReference hItemIDs, 
+			WORD ItemCount, DHANDLE.ByReference hItemIDs, 
 			int Flags, int Reserved,
 			Pointer pReserved);
 
-	@UndocumentedAPI
-	short NSFNoteSignUsingCtx (
-			DHANDLE.ByValue hNote,
-			Pointer hSignCtx,
-			Memory pszSigItemName,
-			short wItemCount,
-			DHANDLE.ByValue hItemIDs);
-
-	short NSFNoteUnsign(DHANDLE.ByValue hNote);
+	STATUS NSFNoteUnsign(DHANDLE.ByValue hNote);
 
 	// *******************************************************************************
 	// * free-busy
 	// *******************************************************************************
 	
-	short SchFreeTimeSearch(
+	STATUS SchFreeTimeSearch(
 			NotesUniversalNoteIdStruct pApptUnid,
 			NotesTimeDateStruct pApptOrigDate,
-			short fFindFirstFit,
+			WORD fFindFirstFit,
 			int dwReserved,
 			NotesTimeDatePairStruct pInterval,
-			short Duration,
+			WORD Duration,
 			Pointer pNames,
 			DHANDLE.ByReference rethRange);
 	
 	void SchContainer_Free(DHANDLE.ByValue hCntnr);
 	
-	short Schedule_Free(DHANDLE.ByValue hCntnr, int hSched);
+	STATUS Schedule_Free(DHANDLE.ByValue hCntnr, int hSched);
 	
-	short Schedule_ExtractBusyTimeRange(
+	STATUS Schedule_ExtractBusyTimeRange(
 			DHANDLE.ByValue hCntnr,
 			int hSchedObj,
 			NotesUniversalNoteIdStruct punidIgnore,
@@ -1477,7 +1442,7 @@ public interface INotesCAPI extends Library {
 			DHANDLE.ByReference rethRange,
 			IntByReference rethMoreCtx);
 	
-	short Schedule_ExtractMoreBusyTimeRange(
+	STATUS Schedule_ExtractMoreBusyTimeRange(
 			DHANDLE.ByValue hCntnr,
 			int hMoreCtx,
 			NotesUniversalNoteIdStruct punidIgnore,
@@ -1486,28 +1451,28 @@ public interface INotesCAPI extends Library {
 			DHANDLE.ByReference rethRange,
 			IntByReference rethMore);
 	
-	short Schedule_ExtractFreeTimeRange(
+	STATUS Schedule_ExtractFreeTimeRange(
 			DHANDLE.ByValue hCntnr,
 			int hSchedObj,
 			NotesUniversalNoteIdStruct punidIgnore,
-			short fFindFirstFit,
-			short wDuration,
+			WORD fFindFirstFit,
+			WORD wDuration,
 			NotesTimeDatePairStruct pInterval,
 			IntByReference retdwSize,
 			DHANDLE.ByReference rethRange);
 	
-	short SchContainer_GetFirstSchedule(
+	STATUS SchContainer_GetFirstSchedule(
 			DHANDLE.ByValue hCntnr,
 			IntByReference rethObj,
-			Memory retpSchedule);
+			PointerByReference retpSchedule);
 
-	short SchContainer_GetNextSchedule(
+	STATUS SchContainer_GetNextSchedule(
 			DHANDLE.ByValue hCntnr,
 			int hCurSchedule,
 			IntByReference rethNextSchedule,
-			Memory retpNextSchedule);
+			PointerByReference retpNextSchedule);
 	
-	short Schedule_ExtractSchedList(
+	STATUS Schedule_ExtractSchedList(
 			DHANDLE.ByValue hCntnr,
 			int hSchedObj,
 			NotesTimeDatePairStruct pInterval,
@@ -1515,7 +1480,7 @@ public interface INotesCAPI extends Library {
 			DHANDLE.ByReference rethSchedList,
 			IntByReference rethMore);
 	
-	short Schedule_ExtractMoreSchedList(
+	STATUS Schedule_ExtractMoreSchedList(
 			DHANDLE.ByValue hCntnr,
 			int hMoreCtx,
 			NotesTimeDatePairStruct pInterval,
@@ -1523,7 +1488,7 @@ public interface INotesCAPI extends Library {
 			DHANDLE.ByReference rethSchedList,
 			IntByReference rethMore);
 	
-	short SchRetrieve(
+	STATUS SchRetrieve(
 			NotesUniversalNoteIdStruct pApptUnid,
 			NotesTimeDateStruct pApptOrigDate,
 			int dwOptions,
@@ -1534,41 +1499,41 @@ public interface INotesCAPI extends Library {
 			Pointer mustBeNull2,
 			Pointer mustBeNull3);
 	
-	short HTMLCreateConverter(IntByReference phHTML);
-	short HTMLDestroyConverter(int hHTML);
-	short HTMLSetHTMLOptions(int hHTML, StringArray optionList);
-	short HTMLConvertItem(
+	STATUS HTMLCreateConverter(IntByReference phHTML);
+	STATUS HTMLDestroyConverter(int hHTML);
+	STATUS HTMLSetHTMLOptions(int hHTML, StringArray optionList);
+	STATUS HTMLConvertItem(
 			int hHTML,
 			HANDLE.ByValue hDB,
 			DHANDLE.ByValue hNote,
 			Memory pszItemName);
-	short HTMLConvertNote(
+	STATUS HTMLConvertNote(
 			int hHTML,
 			HANDLE.ByValue hDB,
 			DHANDLE.ByValue hNote,
 			int numArgs,
 			HtmlApi_UrlComponentStruct pArgs);
-	short HTMLGetProperty(
+	STATUS HTMLGetProperty(
 			int hHTML,
 			int propertyType,
 			Pointer pProperty);
-	short HTMLSetProperty(
+	STATUS HTMLSetProperty(
 			int hHTML,
 			int propertyType,
 			Memory pProperty);
-	short HTMLGetText(
+	STATUS HTMLGetText(
 			int hHTML,
 			int startingOffset,
 			IntByReference pTextLength,
 			Memory pText);
-	short HTMLGetReference(
+	STATUS HTMLGetReference(
 			int hHTML,
 			int index,
 			IntByReference phRef);
-	short HTMLLockAndFixupReference(
+	STATUS HTMLLockAndFixupReference(
 			int hRef,
-			Memory ppRef);
-	short HTMLConvertElement(
+			PointerByReference ppRef);
+	STATUS HTMLConvertElement(
 			int hHTML,
 			HANDLE.ByValue hDB,
 			DHANDLE.ByValue hNote,
@@ -1577,104 +1542,104 @@ public interface INotesCAPI extends Library {
 			int offset);
 
 	@UndocumentedAPI
-	short DesignOpenCollection(HANDLE.ByValue hDB,
+	STATUS DesignOpenCollection(HANDLE.ByValue hDB,
             boolean bPrivate,
-            short OpenFlags,
+            WORD OpenFlags,
             DHANDLE.ByReference rethCollection,
             IntByReference retCollectionNoteID);
 	
 	@UndocumentedAPI
-	short NSFNoteCreateClone (DHANDLE.ByValue hSrcNote, DHANDLE.ByReference rethDstNote);
+	STATUS NSFNoteCreateClone (DHANDLE.ByValue hSrcNote, DHANDLE.ByReference rethDstNote);
 
 	@UndocumentedAPI
-	short NSFNoteReplaceItems (DHANDLE.ByValue hSrcNote, DHANDLE.ByValue hDstNote, ShortByReference pwRetItemReplaceCount, boolean fAllowDuplicates);
+	STATUS NSFNoteReplaceItems (DHANDLE.ByValue hSrcNote, DHANDLE.ByValue hDstNote, WORD.ByReference pwRetItemReplaceCount, boolean fAllowDuplicates);
 
-	short StoredFormAddItems (HANDLE.ByValue hSrcDbHandle, DHANDLE.ByValue hSrcNote, DHANDLE.ByValue hDstNote, boolean bDoSubforms, int dwFlags);
+	STATUS StoredFormAddItems (HANDLE.ByValue hSrcDbHandle, DHANDLE.ByValue hSrcNote, DHANDLE.ByValue hDstNote, boolean bDoSubforms, int dwFlags);
 
-	short StoredFormRemoveItems(DHANDLE.ByValue hNote, int dwFlags);
-
-	@UndocumentedAPI
-	short MailNoteJitEx2(Pointer vpRunCtx, DHANDLE.ByValue hNote, short wMailFlags, IntByReference retdwRecipients,
-			short jitflag, short wMailNoteFlags, NotesCallbacks.FPMailNoteJitEx2CallBack vCallBack, Pointer vCallBackCtx);
+	STATUS StoredFormRemoveItems(DHANDLE.ByValue hNote, int dwFlags);
 
 	@UndocumentedAPI
-	short MailSetSMTPMessageID(DHANDLE.ByValue hNote, Memory domain, Memory string, short stringLength);
-
-	/*	This is exactly the same as lookup name BE, except it will use the
-	cache of the design collection as known to the client.  This is safe
-	to use outside the client since it will map to the BE code.  Using this
-	version will only be as up to date as the last time the design was
-	fetched for the client.  This was added explicitly to avoid cases of
-	backend code executing in their world where backend changes to design
-	things was not seen immediately. */
-	@UndocumentedAPI
-	short DesignLookupNameFE (HANDLE.ByValue hDB, short wClass, Pointer szFlagsPattern, Pointer szName,
-									  	short wNameLen, int flags,
-										IntByReference retNoteID, IntByReference retbIsPrivate,
-										NotesCallbacks.DESIGN_COLL_OPENCLOSE_PROC OpenCloseRoutine, Pointer Ctx);
-
-	short NSFItemDeleteByBLOCKID(DHANDLE.ByValue note_handle, NotesBlockIdStruct.ByValue item_blockid);
+	STATUS MailNoteJitEx2(Pointer vpRunCtx, DHANDLE.ByValue hNote, WORD wMailFlags, IntByReference retdwRecipients,
+	    WORD jitflag, WORD wMailNoteFlags, NotesCallbacks.FPMailNoteJitEx2CallBack vCallBack, Pointer vCallBackCtx);
 
 	@UndocumentedAPI
-	void DesignGetNameAndAlias(Memory pString, PointerByReference ppName, ShortByReference pNameLen, PointerByReference ppAlias, ShortByReference pAliasLen);
+	STATUS MailSetSMTPMessageID(DHANDLE.ByValue hNote, Memory domain, Memory string, WORD stringLength);
+
+    /*
+     * This is exactly the same as lookup name BE, except it will use the
+     * cache of the design collection as known to the client. This is safe
+     * to use outside the client since it will map to the BE code. Using this
+     * version will only be as up to date as the last time the design was
+     * fetched for the client. This was added explicitly to avoid cases of
+     * backend code executing in their world where backend changes to design
+     * things was not seen immediately.
+     */
+    @UndocumentedAPI
+    short DesignLookupNameFE (HANDLE.ByValue hDB, WORD wClass, Pointer szFlagsPattern, Pointer szName,
+	    WORD wNameLen, int flags,
+	    IntByReference retNoteID, IntByReference retbIsPrivate,
+	    NotesCallbacks.DESIGN_COLL_OPENCLOSE_PROC OpenCloseRoutine, Pointer Ctx);
+
+	STATUS NSFItemDeleteByBLOCKID(DHANDLE.ByValue note_handle, NotesBlockIdStruct.ByValue item_blockid);
+
+	@UndocumentedAPI
+	void DesignGetNameAndAlias(Memory pString, PointerByReference ppName, WORD.ByReference pNameLen, PointerByReference ppAlias, WORD.ByReference pAliasLen);
 
 	@UndocumentedAPI
 	boolean StoredFormHasSubformToken(Memory pString);
 
-	short ReplicateWithServerExt(
+	STATUS ReplicateWithServerExt(
 			Memory portName,
 			Memory serverName,
 			int options,
-			short numFiles,
+			WORD numFiles,
 			Memory fileList,
 			ReplExtensionsStruct extendedOptions,
 			ReplServStatsStruct retStats);
 
 	@NativeFunctionName(name="OSGetSignalHandler")
-	public NotesCallbacks.OSSIGBREAKPROC OSGetBreakSignalHandler(short signalHandlerID);
+	NotesCallbacks.OSSIGBREAKPROC OSGetBreakSignalHandler(WORD signalHandlerID);
 	@NativeFunctionName(name="OSSetSignalHandler")
-	public NotesCallbacks.OSSIGBREAKPROC OSSetBreakSignalHandler(short signalHandlerID, NotesCallbacks.OSSIGBREAKPROC routine);
+	NotesCallbacks.OSSIGBREAKPROC OSSetBreakSignalHandler(WORD signalHandlerID, NotesCallbacks.OSSIGBREAKPROC routine);
 
 	@NativeFunctionName(name="OSGetSignalHandler")
-	public NotesCallbacks.OSSIGPROGRESSPROC OSGetProgressSignalHandler(short signalHandlerID);
+	NotesCallbacks.OSSIGPROGRESSPROC OSGetProgressSignalHandler(WORD signalHandlerID);
 	@NativeFunctionName(name="OSSetSignalHandler")
-	public NotesCallbacks.OSSIGPROGRESSPROC OSSetProgressSignalHandler(short signalHandlerID, NotesCallbacks.OSSIGPROGRESSPROC routine);
+	NotesCallbacks.OSSIGPROGRESSPROC OSSetProgressSignalHandler(WORD signalHandlerID, NotesCallbacks.OSSIGPROGRESSPROC routine);
 
 	@NativeFunctionName(name="OSGetSignalHandler")
-	public NotesCallbacks.OSSIGREPLPROC OSGetReplicationSignalHandler(short signalHandlerID);
+	NotesCallbacks.OSSIGREPLPROC OSGetReplicationSignalHandler(WORD signalHandlerID);
 	@NativeFunctionName(name="OSSetSignalHandler")
-	public NotesCallbacks.OSSIGREPLPROC OSSetReplicationSignalHandler(short signalHandlerID, NotesCallbacks.OSSIGREPLPROC routine);
+	NotesCallbacks.OSSIGREPLPROC OSSetReplicationSignalHandler(WORD signalHandlerID, NotesCallbacks.OSSIGREPLPROC routine);
 
 	
-	short SECKFMSwitchToIDFile(Memory pIDFileName, Memory pPassword, Memory pUserName,
-			short  MaxUserNameLength, int Flags, Pointer pReserved);
-	
-	
+    STATUS SECKFMSwitchToIDFile(Memory pIDFileName, Memory pPassword, Memory pUserName,
+	    WORD  MaxUserNameLength, int Flags, Pointer pReserved);
 
-	short NSFDbMarkInService(Memory dbPath);
-	short NSFDbMarkOutOfService(Memory dbPath);
+	STATUS NSFDbMarkInService(Memory dbPath);
+	STATUS NSFDbMarkOutOfService(Memory dbPath);
 
-	short NSGetServerClusterMates(
+	STATUS NSGetServerClusterMates(
 			Memory pServerName,
 			int dwFlags,
 			DHANDLE.ByReference phList);
-	short NSPingServer(
+	STATUS NSPingServer(
 			Memory pServerName,
 			IntByReference pdwIndex,
 			DHANDLE.ByReference phList);
-	short NSGetServerList(
+	STATUS NSGetServerList(
 			Memory pPortName,
 			DHANDLE.ByReference retServerTextList);
 
-	short NSFRemoteConsole(
+	STATUS NSFRemoteConsole(
 			Memory ServerName,
 			Memory ConsoleCommand,
 			DHANDLE.ByReference hResponseText);
 
 	short NSFDbHasFullAccess(HANDLE.ByValue hDb);
-	short NSFDbReopen (HANDLE.ByValue hDb, HANDLE.ByReference retHDb);
+	STATUS NSFDbReopen (HANDLE.ByValue hDb, HANDLE.ByReference retHDb);
 
-	short SECTokenGenerate(
+	STATUS SECTokenGenerate(
 			Memory ServerName,
 			Memory OrgName,
 			Memory ConfigName,
@@ -1688,69 +1653,69 @@ public interface INotesCAPI extends Library {
 
 	// phKFC is actually just a returned pointer; we are using DHANDLE here to use
 	// its locking features for concurrency
-	short SECidfGet(Memory pUserName, Memory pPassword, Memory pPutIDFileHere,
-			PointerByReference phKFC, Memory pServerName, int dwReservedFlags, short wReservedType,
+	STATUS SECidfGet(Memory pUserName, Memory pPassword, Memory pPutIDFileHere,
+			PointerByReference phKFC, Memory pServerName, int dwReservedFlags, WORD wReservedType,
 			Pointer pReserved);
-	short SECidfPut(Memory pUserName, Memory pPassword, Memory pIDFilePath,
-			PointerByReference phKFC, Memory pServerName, int dwReservedFlags, short wReservedType,
+	STATUS SECidfPut(Memory pUserName, Memory pPassword, Memory pIDFilePath,
+			PointerByReference phKFC, Memory pServerName, int dwReservedFlags, WORD wReservedType,
 			Pointer pReserved);
-	short SECidfSync( Memory pUserName, Memory pPassword, Memory pIDFilePath,
-			PointerByReference phKFC, Memory pServerName, int dwReservedFlags, short wReservedType,
+	STATUS SECidfSync( Memory pUserName, Memory pPassword, Memory pIDFilePath,
+			PointerByReference phKFC, Memory pServerName, int dwReservedFlags, WORD wReservedType,
 			Pointer pReserved, IntByReference retdwFlags);
 
-	short SECKFMOpen(PointerByReference phKFC, Memory pIDFileName, Memory pPassword,
+	STATUS SECKFMOpen(PointerByReference phKFC, Memory pIDFileName, Memory pPassword,
 			int Flags, int Reserved, Pointer pReserved);
 
-	short SECKFMClose(PointerByReference phKFC, int flags, int reserved, Pointer pReserved);
-	short SECidvResetUserPassword(Memory pServer, Memory pUserName, Memory pPassword,
-			short wDownloadCount, int ReservedFlags, Pointer pReserved);
+	STATUS SECKFMClose(PointerByReference phKFC, int flags, int reserved, Pointer pReserved);
+    STATUS SECidvResetUserPassword(Memory pServer, Memory pUserName, Memory pPassword,
+	    WORD wDownloadCount, int ReservedFlags, Pointer pReserved);
 
-	short SECKFMChangePassword(Memory pIDFile, Memory pOldPassword, Memory pNewPassword);
+	STATUS SECKFMChangePassword(Memory pIDFile, Memory pOldPassword, Memory pNewPassword);
 	
-	short SECNABEnumerateCertificates(
+	STATUS SECNABEnumerateCertificates(
 	    DHANDLE.ByValue hNote,
 	    NotesCallbacks.SECNABENUMPROC CallBack,
 	    Pointer pCallCtx,
 	    int ReservedFlags,
 	    Pointer pReserved
 	);
-	short SECNABAddCertificate(
+	STATUS SECNABAddCertificate(
 	    DHANDLE.ByValue hNote,
 	    Pointer pCertificate,
 	    int CertificateSize,
 	    int ReservedFlags,
 	    Pointer pReserved
-  );
-  short SECNABRemoveCertificate(
-      DHANDLE.ByValue hNote,
-      Pointer pCertificate,
-      int CertificateSize,
-      int ReservedFlags,
-      Pointer pReserved
-  );
+    );
 
-	short REGGetIDInfo(
+	STATUS SECNABRemoveCertificate(
+        DHANDLE.ByValue hNote,
+        Pointer pCertificate,
+        int CertificateSize,
+        int ReservedFlags,
+        Pointer pReserved);
+
+	STATUS REGGetIDInfo(
 			Memory IDFileName,
-			short InfoType,
+			WORD InfoType,
 			Memory OutBufr,
-			short OutBufrLen,
-			ShortByReference ActualLen);
+			WORD OutBufrLen,
+			WORD.ByReference ActualLen);
 
 	@UndocumentedAPI
-	short SECidvIsIDInVault(Memory pServer, Memory pUserName);
+	STATUS SECidvIsIDInVault(Memory pServer, Memory pUserName);
 
-	short NSFNoteCopyAndEncryptExt2(
+	STATUS NSFNoteCopyAndEncryptExt2(
 			DHANDLE.ByValue hSrcNote,
 			Pointer hKFC,
-			short EncryptFlags,
+			WORD EncryptFlags,
 			DHANDLE.ByReference rethDstNote,
 			int Reserved,
 			Pointer pReserved);
-	short NSFNoteCopyAndEncrypt(
+	STATUS NSFNoteCopyAndEncrypt(
 			DHANDLE.ByValue hSrcNote,
-			short EncryptFlags,
+			WORD EncryptFlags,
 			DHANDLE.ByReference rethDstNote);
-	short NSFNoteCipherDecrypt(
+	STATUS NSFNoteCipherDecrypt(
 			DHANDLE.ByValue hNote,
 			Pointer hKFC,
 			int DecryptFlags,
@@ -1758,7 +1723,7 @@ public interface INotesCAPI extends Library {
 			int  Reserved,
 			Pointer pReserved);
 
-	short OOOStartOperation(
+	STATUS OOOStartOperation(
 			Pointer pMailOwnerName,
 			Pointer pHomeMailServer,
 			int bHomeMailServer,
@@ -1766,130 +1731,130 @@ public interface INotesCAPI extends Library {
 			IntByReference hOOOContext,
 			PointerByReference pOOOOContext);
 
-	short OOOEndOperation(int hOOContext, Pointer pOOOContext);
+	STATUS OOOEndOperation(int hOOContext, Pointer pOOOContext);
 
-	short OOOInit();
+	STATUS OOOInit();
 	
-	short OOOTerm();
+	STATUS OOOTerm();
 
-	short OOOEnable(
+	STATUS OOOEnable(
 			Pointer pOOOContext,
 			int bState);
 	
-	short OOOGetAwayPeriod(
+	STATUS OOOGetAwayPeriod(
 			Pointer pOOOContext,
 			NotesTimeDateStruct tdStartAway,
 			NotesTimeDateStruct tdEndAway);
 	
-	short OOOGetExcludeInternet(
+	STATUS OOOGetExcludeInternet(
 			Pointer pOOOContext,
 			IntByReference bExcludeInternet);
 	
-	short OOOGetGeneralMessage(
+	STATUS OOOGetGeneralMessage(
 			Pointer pOOOContext,
 			Memory pGeneralMessage,
-			ShortByReference pGeneralMessageLen);
+			WORD.ByReference pGeneralMessageLen);
 	
-	short OOOGetGeneralSubject(
+	STATUS OOOGetGeneralSubject(
 			Pointer pOOOContext,
 			Memory pGeneralSubject);
 	
-	short OOOGetState(
+	STATUS OOOGetState(
 			Pointer pOOOContext,
-			ShortByReference retVersion,
-			ShortByReference retState);
+			WORD.ByReference retVersion,
+			WORD.ByReference retState);
 
-	short OOOSetAwayPeriod(
+	STATUS OOOSetAwayPeriod(
 			Pointer pOOOContext,
 			NotesTimeDateStruct.ByValue tdStartAway,
 			NotesTimeDateStruct.ByValue tdEndAway);
 	
-	short OOOSetExcludeInternet(
+	STATUS OOOSetExcludeInternet(
 			Pointer pOOOContext,
 			int bExcludeInternet);
 
-	short OOOSetGeneralMessage(
+	STATUS OOOSetGeneralMessage(
 			Pointer pOOOContext,
 			Memory pGeneralMessage,
-			short wGeneralMessageLen);
+			WORD wGeneralMessageLen);
 	
-	short OOOSetGeneralSubject(
+	STATUS OOOSetGeneralSubject(
 			Pointer pOOOContext,
 			Memory pGeneralSubject,
 			int bDisplayReturnDate);
 
 	@UndocumentedAPI
-	short CESCreateCTXFromNote(DHANDLE.ByValue hNote, IntByReference rethCESCTX);
+	STATUS CESCreateCTXFromNote(DHANDLE.ByValue hNote, IntByReference rethCESCTX);
 	@UndocumentedAPI
-	short CESGetNoSigCTX(IntByReference rethCESCTX);
+	STATUS CESGetNoSigCTX(IntByReference rethCESCTX);
 	@UndocumentedAPI
 	void CESFreeCTX(int hCESCTX);
-	@UndocumentedAPI
-	short ECLUserTrustSigner ( int hCESCtx, 
-			short ECLType,
-			short bSessionOnly,
-			short wCapabilities,
-			short wCapabilities2,
-			ShortByReference retwCurrentCapabilities,
-			ShortByReference retwCurrentCapabilities2);
+    @UndocumentedAPI
+    STATUS ECLUserTrustSigner(int hCESCtx,
+        WORD ECLType,
+        WORD bSessionOnly,
+        WORD wCapabilities,
+        WORD wCapabilities2,
+        WORD.ByReference retwCurrentCapabilities,
+        WORD.ByReference retwCurrentCapabilities2);
 
-	short NSFDbGetUnreadNoteTable2(
+	STATUS NSFDbGetUnreadNoteTable2(
 			HANDLE.ByValue hDB,
 			Memory userName,
-			short userNameLength,
+			WORD userNameLength,
 			boolean fCreateIfNotAvailable,
 			boolean fUpdateUnread,
 			DHANDLE.ByReference rethUnreadList);
 
-	short NSFDbSetUnreadNoteTable(
+	STATUS NSFDbSetUnreadNoteTable(
 			HANDLE.ByValue hDB,
 			Memory UserName,
-			short UserNameLength,
+			WORD UserNameLength,
 			boolean fFlushToDisk,
 			DHANDLE.ByValue hOriginalUnreadList,
 			DHANDLE.ByValue hUnreadUnreadList);
 	
-	short NSFDbUpdateUnread(
+	STATUS NSFDbUpdateUnread(
 			HANDLE.ByValue hDataDB,
 			DHANDLE.ByValue hUnreadList);
 	
-	short NSFNoteComputeWithForm(
+	STATUS NSFNoteComputeWithForm(
 			DHANDLE.ByValue hNote,
 			DHANDLE.ByValue hFormNote,
 			int dwFlags,
 			NotesCallbacks.b64_CWFErrorProc ErrorRoutine,
 			Pointer CallersContext);
 
-	short DesignRefresh(
+	STATUS DesignRefresh(
 			Memory Server,
 			HANDLE.ByValue hDB,
 			int dwFlags,
 			NotesCallbacks.ABORTCHECKPROC AbortCheck,
 			NotesCallbacks.OSSIGMSGPROC MessageProc);
 
-	short SECVerifyPassword(
-			short wPasswordLen,
-			Pointer Password,
-			short wDigestLen,
-			Pointer Digest,
-			int ReservedFlags,
-			Pointer pReserved);
+    STATUS SECVerifyPassword(
+        WORD wPasswordLen,
+        Pointer Password,
+        WORD wDigestLen,
+        Pointer Digest,
+        int ReservedFlags,
+        Pointer pReserved);
 
-	short CompoundTextAssimilateFile(
+	STATUS CompoundTextAssimilateFile(
 			DHANDLE.ByValue hCompound,
 			Memory pszFileName,
 			int dwFlags);
 
-	short NSFNoteHardDelete(HANDLE.ByValue hDB, int NoteID, int Reserved);
+	STATUS NSFNoteHardDelete(HANDLE.ByValue hDB, int NoteID, int Reserved);
 
-	short NAMELookup2(
+	STATUS NAMELookup2(
 			Memory ServerName,
 			int Flags,
-			short NumNameSpaces,
+			WORD NumNameSpaces,
 			Memory NameSpaces,
-			short NumNames,
+			WORD NumNames,
 			Memory Names,
-			short NumItems,
+			WORD NumItems,
 			Memory Items,
 			DHANDLE.ByReference rethBuffer
 	);
@@ -1905,37 +1870,31 @@ public interface INotesCAPI extends Library {
 	);
 	Pointer NAMELocateItem2(
 			Pointer pMatch,
-			short Item,
-			ShortByReference retDataType,
-			ShortByReference retSize
+			WORD Item,
+			WORD.ByReference retDataType,
+			WORD.ByReference retSize
 	);
-	short NAMEGetTextItem2(
-			Pointer pMatch,
-			short Item,
-			short Member,
-			Memory Buffer,
-			short BufLen
-	);
-	short NAMEGetAddressBooks(
+	STATUS NAMEGetAddressBooks(
 			Memory pszServer,
-			short wOptions,
-			ShortByReference pwReturnCount,
-			ShortByReference pwReturnLength,
+			WORD wOptions,
+			WORD.ByReference pwReturnCount,
+			WORD.ByReference pwReturnLength,
 			DHANDLE.ByReference phReturn
 	);
 	
-  @UndocumentedAPI
-	short ECLGetListCapabilities(Pointer pNamesList, short ECLType, ShortByReference retwCapabilities,
-			ShortByReference retwCapabilities2, IntByReference retfUserCanModifyECL);
+    @UndocumentedAPI
+    STATUS ECLGetListCapabilities(Pointer pNamesList, WORD ECLType,
+        WORD.ByReference retwCapabilities,
+        WORD.ByReference retwCapabilities2, IntByReference retfUserCanModifyECL);
 
-	short NSFDbModifiedTime(
+    STATUS NSFDbModifiedTime(
 			HANDLE.ByValue hDB,
 			NotesTimeDateStruct.ByReference retDataModified,
 			NotesTimeDateStruct.ByReference retNonDataModified);
 	
-	short NSFDbClearReplHistory(HANDLE.ByValue hDb, int dwFlags);
+    STATUS NSFDbClearReplHistory(HANDLE.ByValue hDb, int dwFlags);
 
-	short NSFDbGetNotes(
+    STATUS NSFDbGetNotes(
 			HANDLE.ByValue hDB,
 			int NumNotes,
 			Memory NoteID, //NOTEID array
@@ -1951,13 +1910,13 @@ public interface INotesCAPI extends Library {
 			NotesTimeDateStruct FolderSinceTime,
 			NotesCallbacks.NSFFolderAddCallback FolderAddCallback);
 
-	short NSFDbGetReplHistorySummary(
+    STATUS NSFDbGetReplHistorySummary(
 			HANDLE.ByValue hDb,
 			int Flags,
 			DHANDLE.ByReference rethSummary,
 			IntByReference retNumEntries);
 
-	short NSFNoteLSCompileExt(
+    STATUS NSFNoteLSCompileExt(
 			HANDLE.ByValue hDb,
 			DHANDLE.ByValue hNote,
 			int dwFlags,
@@ -1966,42 +1925,42 @@ public interface INotesCAPI extends Library {
 			);
 	
 	@UndocumentedAPI
-	short NSFDbCreateExtended4 (Memory pathName, short dbClass, 
-			 boolean forceCreation, short options, int options2,
+	STATUS NSFDbCreateExtended4 (Memory pathName, WORD dbClass, 
+			 boolean forceCreation, WORD options, int options2,
 			 byte encryptStrength, int MaxFileSize,
 			 Memory string1, Memory string2, 
-			 short ReservedListLength, short ReservedListCount, 
+			 WORD ReservedListLength, WORD ReservedListCount, 
 			 DbOptionsStruct.ByValue dbOptions, DHANDLE.ByValue hNamesList, DHANDLE.ByValue hReservedList);
 
 	// *******************************************************************************
 	// * calendaring
 	// *******************************************************************************
 	
-	short CalGetApptunidFromUID(
+	STATUS CalGetApptunidFromUID(
 			Memory pszUID,
 			Memory pszApptunid,
 			int dwFlags,
 			Pointer pCtx);
 	
-	short CalGetUIDfromNOTEID(
+	STATUS CalGetUIDfromNOTEID(
 			HANDLE.ByValue hDB,
 			int noteid,
 			Memory pszUID,
-			short wLen,
+			WORD wLen,
 			Pointer pReserved,
 			int dwFlags,
 			Pointer pCtx);
 	
-	short CalGetUIDfromUNID(
+	STATUS CalGetUIDfromUNID(
 			HANDLE.ByValue hDB,
 			NotesUniversalNoteIdStruct.ByValue unid,
 			Memory pszUID,
-			short wLen,
+			WORD wLen,
 			Pointer pReserved,
 			int dwFlags,
 			Pointer pCtx);
 
-	short CalReadRange(
+	STATUS CalReadRange(
 			HANDLE.ByValue hDB,
 			NotesTimeDateStruct.ByValue tdStart,
 			NotesTimeDateStruct.ByValue  tdEnd,
@@ -2011,49 +1970,49 @@ public interface INotesCAPI extends Library {
 			int dwReturnMaskExt,
 			Pointer pFilterInfo,
 			DHANDLE.ByReference hRetCalData,
-			ShortByReference retCalBufferLength,
+			WORD.ByReference retCalBufferLength,
 			DHANDLE.ByReference hRetUIDData,
 			IntByReference retNumEntriesProcessed,
-			ShortByReference retSignalFlags,
+			WORD.ByReference retSignalFlags,
 			int dwFlags,
 			Pointer pCtx);
 	
-	short CalGetRecurrenceID(
+	STATUS CalGetRecurrenceID(
 			NotesTimeDateStruct.ByValue tdInput,
 			Memory pszRecurID,
-			short wLenRecurId);
+			WORD wLenRecurId);
 	
-	short CalCreateEntry(
+	STATUS CalCreateEntry(
 			HANDLE.ByValue hDB,
 			Memory pszCalEntry,
 			int dwFlags,
 			DHANDLE.ByReference hRetUID,
 			Pointer pCtx);
 	
-	short CalGetUnappliedNotices(
+	STATUS CalGetUnappliedNotices(
 			HANDLE.ByValue hDB,
 			Memory pszUID,
-			ShortByReference pwNumNotices,
+			WORD.ByReference pwNumNotices,
 			DHANDLE.ByReference phRetNOTEIDs,
 			DHANDLE.ByReference phRetUNIDs,
 			Pointer pReserved,
 			int dwFlags,
 			Pointer pCtx);
 	
-	short CalGetNewInvitations(
+	STATUS CalGetNewInvitations(
 			HANDLE.ByValue hDB,
 			NotesTimeDateStruct ptdStart,
 			Memory pszUID,
 			NotesTimeDateStruct ptdSince,
 			NotesTimeDateStruct ptdretUntil,
-			ShortByReference pwNumInvites,
+			WORD.ByReference pwNumInvites,
 			DHANDLE.ByReference phRetNOTEIDs,
 			DHANDLE.ByReference phRetUNIDs,
 			Pointer pReserved,
 			int dwFlags,
 			Pointer pCtx);
 	
-	short CalReadNotice(
+	STATUS CalReadNotice(
 			HANDLE.ByValue hDB,
 			int noteID,
 			DHANDLE.ByReference hRetCalData,
@@ -2061,7 +2020,7 @@ public interface INotesCAPI extends Library {
 			int dwFlags,
 			Pointer pCtx);
 	
-	short CalReadNoticeUNID(
+	STATUS CalReadNoticeUNID(
 			HANDLE.ByValue hDB,
 			NotesUniversalNoteIdStruct.ByValue unid,
 			DHANDLE.ByReference hRetCalData,
@@ -2069,7 +2028,7 @@ public interface INotesCAPI extends Library {
 			int dwFlags,
 			Pointer pCtx);
 	
-	short CalEntryAction(
+	STATUS CalEntryAction(
 			HANDLE.ByValue hDB,
 			Memory pszUID,
 			Memory pszRecurID,
@@ -2080,7 +2039,7 @@ public interface INotesCAPI extends Library {
 			int dwFlags,
 			Pointer pCtx);
 	
-	short CalNoticeAction(
+	STATUS CalNoticeAction(
 			HANDLE.ByValue hDB,
 			int noteID,
 			int dwAction,
@@ -2089,7 +2048,7 @@ public interface INotesCAPI extends Library {
 			int dwFlags,
 			Pointer pCtx);
 	
-	short CalNoticeActionUNID(
+	STATUS CalNoticeActionUNID(
 			HANDLE.ByValue hDB,
 			NotesUniversalNoteIdStruct.ByValue unid,
 			int dwAction,
@@ -2098,7 +2057,7 @@ public interface INotesCAPI extends Library {
 			int dwFlags,
 			Pointer pCtx);
 	
-	short CalReadEntry(
+	STATUS CalReadEntry(
 			HANDLE.ByValue hDB,
 			Memory pszUID,
 			Memory pszRecurID,
@@ -2107,7 +2066,7 @@ public interface INotesCAPI extends Library {
 			int dwFlags,
 			Pointer pCtx);
 	
-	short CalOpenNoteHandle(
+	STATUS CalOpenNoteHandle(
 			HANDLE.ByValue hDB,
 			Memory pszUID,
 			Memory pszRecurID,
@@ -2115,7 +2074,7 @@ public interface INotesCAPI extends Library {
 			int dwFlags,
 			Pointer pCtx);
 	
-	short CalUpdateEntry(
+	STATUS CalUpdateEntry(
 			HANDLE.ByValue hDB,
 			Memory pszCalEntry,
 			Memory pszUID,
@@ -2124,19 +2083,19 @@ public interface INotesCAPI extends Library {
 			int dwFlags,
 			Pointer pCtx);
 
-	short REGCrossCertifyID(
+	STATUS REGCrossCertifyID(
 			HANDLE.ByValue  hCertCtx,
-			short spare1,
+			WORD spare1,
 			Memory regServer,
 			Memory idFileName,
 			Memory location,
 			Memory comment,
 			Memory forwardAddress,
-			short spare2,
+			WORD spare2,
 			NotesCallbacks.REGSIGNALPROC  pStatusFunc,
 			Memory errorPathName);
 	
-	short SECKFMGetCertifierCtx(
+	STATUS SECKFMGetCertifierCtx(
 			Memory pCertFile,
 			KFM_PASSWORDStruct.ByReference pKfmPW,
 			Memory pLogFile,
@@ -2144,7 +2103,7 @@ public interface INotesCAPI extends Library {
 			Memory retCertName,
 			HANDLE.ByReference rethKfmCertCtx,
 			ShortByReference retfIsHierarchical,
-			ShortByReference retwFileVersion);
+			WORD.ByReference retwFileVersion);
 	
 	void SECKFMCreatePassword(
 			Memory pPassword,
@@ -2154,47 +2113,45 @@ public interface INotesCAPI extends Library {
 			HANDLE.ByValue hKfmCertCtx);
 
 	@UndocumentedAPI
-	short SECKFMMakeSafeCopy(Pointer hKFC, short Type, short Version, Memory pFileName);
+	STATUS SECKFMMakeSafeCopy(Pointer hKFC, WORD Type, WORD Version, Memory pFileName);
 	
 	void OSCurrentTIMEDATE(NotesTimeDateStruct retTimeDate);
-	@UndocumentedAPI
-	short TIMEDATEtoRFC3339Date(NotesTimeDateStruct ptdTimeDate, Memory pachText, short wTextLen);
 	
 	boolean TimeGMToLocal(NotesTimeStruct time);
 	boolean TimeLocalToGM(NotesTimeStruct time);
 
-	short NSFDbItemDefTableExt(
+	STATUS NSFDbItemDefTableExt(
 			HANDLE.ByValue hDB,
 			HANDLE.ByReference retItemNameTable);
 
-	short NSFItemDefExtLock(
+	STATUS NSFItemDefExtLock(
 			Pointer pItemDefTable,
 			NotesItemDefinitionTableLock itemDefTableLock);
 
-	short NSFItemDefExtEntries(
+	STATUS NSFItemDefExtEntries(
 			NotesItemDefinitionTableLock itemDefTableLock,
 			IntByReference numEntries);
 	
-	short NSFItemDefExtGetEntry(
+	STATUS NSFItemDefExtGetEntry(
 			NotesItemDefinitionTableLock itemDefTableLock,
 			int itemNum,
-			ShortByReference itemType,
-			ShortByReference itemLength,
-			Pointer itemName);
+			WORD.ByReference itemType,
+			WORD.ByReference itemLength,
+			PointerByReference itemName);
 	
-	short NSFItemDefExtUnlock(
+	STATUS NSFItemDefExtUnlock(
 			NotesItemDefinitionTableExt itemDefTable,
 			NotesItemDefinitionTableLock itemDefTableLock);
 	
-	short NSFItemDefExtFree(
+	STATUS NSFItemDefExtFree(
 			NotesItemDefinitionTableExt itemDeftable);
 
 	@UndocumentedAPI
-	short AssistantGetLSDataNote (HANDLE.ByValue hDB, int NoteID, NotesUniversalNoteIdStruct.ByReference retUNID);
+	STATUS AssistantGetLSDataNote (HANDLE.ByValue hDB, int NoteID, NotesUniversalNoteIdStruct.ByReference retUNID);
 	
 	boolean AddInIdleDelay(int Delay);
-	void AddInLogErrorText(Memory string, short AdditionalErrorCode, Memory Arg);
-	void AddInLogMessageText(Pointer string, short AdditionalErrorCode);
+	void AddInLogErrorText(Memory string, STATUS AdditionalErrorCode, Memory Arg);
+	void AddInLogMessageText(Pointer string, STATUS AdditionalErrorCode);
 	boolean AddInSecondsHaveElapsed(int Seconds);
 	default boolean AddInMinutesHaveElapsed(int Minutes) {
 		return AddInSecondsHaveElapsed(Minutes*60);
@@ -2208,52 +2165,52 @@ public interface INotesCAPI extends Library {
 	void AddInSetStatusLine(long hDesc, Memory string);
 	void OSPreemptOccasionally();
 	
-  @UndocumentedAPI
-	boolean CmemflagTestMultiple (Pointer s, short length, Pointer pattern);
+    @UndocumentedAPI
+    boolean CmemflagTestMultiple(Pointer s, WORD length, Pointer pattern);
 
-  @UndocumentedAPI
-	short QueueCreate (DHANDLE.ByReference rethQueue);
-  @UndocumentedAPI
-	short QueueDelete (DHANDLE.ByValue hQueue);
-  @UndocumentedAPI
-	short QueueGet (DHANDLE.ByValue hQueue, DHANDLE.ByReference rethEntry);
-  @UndocumentedAPI
-	void NSFAsyncNotifyPoll(Pointer actx, IntByReference retMySessions, ShortByReference retFirstError);
-  @UndocumentedAPI
-	void NSFUpdateAsyncIOStatus(Pointer actx);
-  @UndocumentedAPI
-	void NSFCancelAsyncIO (Pointer actx);
+    @UndocumentedAPI
+    STATUS QueueCreate(DHANDLE.ByReference rethQueue);
+    @UndocumentedAPI
+    STATUS QueueDelete(DHANDLE.ByValue hQueue);
+    @UndocumentedAPI
+    STATUS QueueGet(DHANDLE.ByValue hQueue, DHANDLE.ByReference rethEntry);
+    @UndocumentedAPI
+    void NSFAsyncNotifyPoll(Pointer actx, IntByReference retMySessions, ShortByReference retFirstError);
+    @UndocumentedAPI
+    void NSFUpdateAsyncIOStatus(Pointer actx);
+    @UndocumentedAPI
+    void NSFCancelAsyncIO(Pointer actx);
 
-  @UndocumentedAPI
-	short NSFRemoteConsoleAsync (
-			Memory serverName, Memory ConsoleCommand, int Flags,
-			DHANDLE.ByReference phConsoleText, DHANDLE.ByReference phTasksText, DHANDLE.ByReference phUsersText,
-			ShortByReference pSignals, IntByReference pConsoleBufferID, DHANDLE.ByValue hQueue,
-			NotesCallbacks.ASYNCNOTIFYPROC Proc,Pointer param, PointerByReference retactx);
+    @UndocumentedAPI
+    STATUS NSFRemoteConsoleAsync(
+        Memory serverName, Memory ConsoleCommand, int Flags,
+        DHANDLE.ByReference phConsoleText, DHANDLE.ByReference phTasksText,
+        DHANDLE.ByReference phUsersText,
+        WORD.ByReference pSignals, IntByReference pConsoleBufferID, DHANDLE.ByValue hQueue,
+        NotesCallbacks.ASYNCNOTIFYPROC Proc, Pointer param, PointerByReference retactx);
 
-  @UndocumentedAPI
-	short Cstrlen(Pointer ptr);
+    @UndocumentedAPI
+    WORD Cstrlen(Pointer ptr);
 	
-  @UndocumentedAPI
-	short NSFDbLocalSecInfoGetLocal(HANDLE.ByValue hDb, IntByReference state, IntByReference strength);
-  @UndocumentedAPI
-  short NSFDbLocalSecInfoSet(HANDLE.ByValue hDB, short Option, byte EncryptStrength, Memory Username);
+    @UndocumentedAPI
+    STATUS NSFDbLocalSecInfoGetLocal(HANDLE.ByValue hDb, IntByReference state, IntByReference strength);
 
-	void NSFDbAccessGet(HANDLE.ByValue hDb, ShortByReference retAccessLevel, ShortByReference retAccessFlag);
+    @UndocumentedAPI
+    STATUS NSFDbLocalSecInfoSet(HANDLE.ByValue hDB, WORD Option, byte EncryptStrength, Memory Username);
 
-	short NSFDbMajorMinorVersionGet (HANDLE.ByValue hDB, ShortByReference retMajorVersion, 
-			ShortByReference retMinorVersion);
+	void NSFDbAccessGet(HANDLE.ByValue hDb, WORD.ByReference retAccessLevel, WORD.ByReference retAccessFlag);
 
-	short NSFDbGetMajMinVersion(HANDLE.ByValue hDb, NotesBuildVersionStruct retBuildVersion);
+	STATUS NSFDbMajorMinorVersionGet (HANDLE.ByValue hDB, WORD.ByReference retMajorVersion, 
+			WORD.ByReference retMinorVersion);
 
-	short NSFDbCompactExtendedExt2(Memory pathname, int options, int options2, DoubleByReference originalSize, DoubleByReference compactedSize);
+	STATUS NSFDbGetMajMinVersion(HANDLE.ByValue hDb, NotesBuildVersionStruct retBuildVersion);
 
-	@UndocumentedAPI
-	short DirEntryIDTrim(Pointer entryID, int parts);
+	STATUS NSFDbCompactExtendedExt2(Memory pathname, int options, int options2, DoubleByReference originalSize, DoubleByReference compactedSize);
+
 	@UndocumentedAPI
 	void OSLocalizePath(Pointer ptr);
 	@UndocumentedAPI
-	short OSPathFileType(Pointer ptr, ShortByReference retValue);
+	STATUS OSPathFileType(Pointer ptr, WORD.ByReference retValue);
 	@UndocumentedAPI
 	Pointer Cstrncat(Pointer to, Pointer from, int tosize);
 
@@ -2261,14 +2218,8 @@ public interface INotesCAPI extends Library {
 			DHANDLE.ByValue note_handle,
 			Memory item_name,
 			Memory entry_text,
-			short text_len,
+			WORD text_len,
 			boolean duplicate_flag);
-
-	short NSFItemGetText(
-			DHANDLE.ByValue note_handle,
-			Memory item_name,
-			Memory item_text,
-			short text_len);
 	
 	/**
 	 * @since 1.31.0
@@ -2279,12 +2230,12 @@ public interface INotesCAPI extends Library {
         int number_item_default
 	);
 	
-	short NSFDbGetNamesList(HANDLE.ByValue hDB, int Flags, DHANDLE.ByReference rethNamesList);
+	STATUS NSFDbGetNamesList(HANDLE.ByValue hDB, int Flags, DHANDLE.ByReference rethNamesList);
 	
 	@UndocumentedAPI
 	int OSProcessGroup(int query);
 	
-	short AgentLSTextFormat(DHANDLE.ByValue hSrc, DHANDLE.ByReference hDest,
+	STATUS AgentLSTextFormat(DHANDLE.ByValue hSrc, DHANDLE.ByReference hDest,
 	    DHANDLE.ByReference hErrs, int dwFlags, DHANDLE.ByReference phData);
 
 	@UndocumentedAPI
@@ -2293,9 +2244,9 @@ public interface INotesCAPI extends Library {
 	    Pointer pStrStart, 
 	    Pointer pInfo);
 
-	short NSFItemModifyValue (DHANDLE.ByValue hNote, NotesBlockIdStruct.ByValue bhItem, 
-      short itemFlags, short dataType, 
-      Pointer value, int valueLength);
+    STATUS NSFItemModifyValue(DHANDLE.ByValue hNote, NotesBlockIdStruct.ByValue bhItem,
+        WORD itemFlags, WORD dataType,
+        Pointer value, int valueLength);
 
 	/**
 	 * Deletes all occurrences of a statistic.
@@ -2323,7 +2274,7 @@ public interface INotesCAPI extends Library {
      *      a call to OSLoadString and display/log the error for the user as your default error handling.</li>
      * </ul>
      */
-    short StatReset(Memory Facility, Memory StatName);
+	STATUS StatReset(Memory Facility, Memory StatName);
     
     /**
      * This function updates the value of a statistic for the current server session.  For information
@@ -2345,5 +2296,19 @@ public interface INotesCAPI extends Library {
      * @param Value Value of the statistic.
      * @return Return status from this call -- indicates either success (NOERROR) or what the error is.
      */
-    short StatUpdate(Memory Facility, Memory StatName, short Flags, short ValueType, Pointer Value);
+	STATUS StatUpdate(Memory Facility, Memory StatName, WORD Flags, WORD ValueType, Pointer Value);
+
+	/**
+	 * Requests the specified statistics from the named server. Statistics are identified by a facility name (see STATPKG_xxx for Domino
+	 * facilities) and a statistic name.
+	 *
+	 * @param ServerName   null-terminated LMBCS name of the server
+	 * @param Facility     null-terminated LMBCS facility name, or {@code null} for all facilities
+	 * @param StatName     null-terminated LMBCS statistic name, or {@code null} for all statistics of the facility
+	 * @param rethTable    receives a handle to the allocated statistics table; the caller must free it with {@code OSMemFree}
+	 * @param retTableSize receives the size of the returned table in bytes
+	 * @return {@code NOERROR} on success, otherwise an {@code ERR_xxx} status
+	 */
+	STATUS NSFGetServerStats(Memory ServerName, Memory Facility, Memory StatName, DHANDLE.ByReference rethTable,
+			IntByReference retTableSize);
 }

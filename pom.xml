@@ -6,7 +6,7 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.hcl.domino</groupId>
   <artifactId>domino-jnx</artifactId>
-  <version>1.56.3</version>
+  <version>1.57.0</version>
   <packaging>pom</packaging>
   <name>HCL Domino API Parent Project</name>
   <description>Modern Java API for HCL Domino</description>
@@ -54,7 +54,7 @@
     <url>https://github.com/HCL-TECH-SOFTWARE/domino-jnx.git</url>
   </scm>
   <properties>
-    <com.googlecode.concurrent.version>1.4.2</com.googlecode.concurrent.version>
+    <com.github.ben-manes.caffeine.version>2.9.3</com.github.ben-manes.caffeine.version>
     <com.ibm.commons-version>9.0.0</com.ibm.commons-version>
     <commons.io.version>2.16.1</commons.io.version>
     <darvino.version>2.5.0</darvino.version>
@@ -62,7 +62,6 @@
     <dockerfile-maven-version>1.4.13</dockerfile-maven-version>
     <domino.jna.version>0.9.35</domino.jna.version>
     <domino.version>12.0.1</domino.version>
-    <eclipse.plugin.version>2.10</eclipse.plugin.version>
     <expiringmap.version>0.5.10</expiringmap.version>
     <finalName>${project.artifactId}-${project.version}</finalName>
     <flexmark.pegdown.version>0.21.0</flexmark.pegdown.version>
@@ -118,7 +117,7 @@
     <netty.ssl.version>2.0.46.Final</netty.ssl.version>
     <org.eclipse.yasson.version>2.0.4</org.eclipse.yasson.version>
     <original.artifact.id>domino-jnx</original.artifact.id>
-    <os.maven.plugin.version>1.6.2</os.maven.plugin.version>
+    <os.maven.plugin.version>1.7.1</os.maven.plugin.version>
     <osgi.qualifier>${maven.build.timestamp}</osgi.qualifier>
     <plantuml.plugin.version>1.5.1</plantuml.plugin.version>
     <pmd.plugin.version>3.13.0</pmd.plugin.version>
@@ -248,14 +247,6 @@
     </extensions>
     <pluginManagement>
       <plugins>
-        <plugin>
-          <artifactId>maven-eclipse-plugin</artifactId>
-          <version>${eclipse.plugin.version}</version>
-          <configuration>
-            <downloadSources>true</downloadSources>
-            <downloadJavadocs>true</downloadJavadocs>
-          </configuration>
-        </plugin>
         <plugin>
           <groupId>org.codehaus.mojo</groupId>
           <artifactId>versions-maven-plugin</artifactId>

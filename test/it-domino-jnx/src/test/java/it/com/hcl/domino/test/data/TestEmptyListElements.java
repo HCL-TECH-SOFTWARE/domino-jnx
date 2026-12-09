@@ -1,7 +1,6 @@
 package it.com.hcl.domino.test.data;
 
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -19,7 +18,7 @@ public class TestEmptyListElements extends AbstractNotesRuntimeTest {
     withTempDb((db) -> {
       Document doc = db.createDocument();
       String testTxt = new String(produceTestData(30000), StandardCharsets.US_ASCII);
-      List<String> values = Arrays.asList(testTxt, "val1", "", "val2", "val3");
+      List<String> values = Arrays.asList("aa", "bbb", testTxt, "val1", "", "val2", "val3");
       doc.replaceItemValue("field", values);
       
       doc.save();

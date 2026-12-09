@@ -16,16 +16,18 @@
  */
 package com.hcl.domino.jna.internal.gc.allocations;
 
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
 import java.lang.ref.ReferenceQueue;
 import java.text.MessageFormat;
-
 import com.hcl.domino.commons.errors.INotesErrorConstants;
 import com.hcl.domino.commons.gc.APIObjectAllocations;
 import com.hcl.domino.commons.gc.IAPIObject;
 import com.hcl.domino.commons.gc.IGCDominoClient;
 import com.hcl.domino.commons.util.NotesErrorUtils;
+import com.hcl.domino.data.types.STATUS;
 import com.hcl.domino.exception.FormulaCompilationException;
 import com.hcl.domino.jna.data.JNAFormula;
+import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.Mem;
 import com.hcl.domino.jna.internal.NotesStringUtils;
 import com.hcl.domino.jna.internal.capi.NotesCAPI;
@@ -83,31 +85,31 @@ public class JNAFormulaAllocations extends APIObjectAllocations<JNAFormula> {
 		short computeFlags = 0;
 
 		DHANDLE.ByReference rethFormula = DHANDLE.newInstanceByReference();
-		ShortByReference retFormulaLength = new ShortByReference();
+		WordByReference retFormulaLength = new WordByReference();
 		ShortByReference retCompileError = new ShortByReference();
-		ShortByReference retCompileErrorLine = new ShortByReference();
-		ShortByReference retCompileErrorColumn = new ShortByReference();
-		ShortByReference retCompileErrorOffset = new ShortByReference();
-		ShortByReference retCompileErrorLength = new ShortByReference();
+		WordByReference retCompileErrorLine = new WordByReference();
+		WordByReference retCompileErrorColumn = new WordByReference();
+		WordByReference retCompileErrorOffset = new WordByReference();
+		WordByReference retCompileErrorLength = new WordByReference();
 		
-		short result = NotesCAPI.get().NSFFormulaCompile(formulaName, formulaNameLength,
-				formulaText, formulaTextLength, rethFormula, retFormulaLength,
+		STATUS result = NotesCAPI.get().NSFFormulaCompile(formulaName, word(formulaNameLength),
+				formulaText, word(formulaTextLength), rethFormula, retFormulaLength,
 				retCompileError, retCompileErrorLine, retCompileErrorColumn,
 				retCompileErrorOffset, retCompileErrorLength);
 
-		if (result == INotesErrorConstants.ERR_FORMULA_COMPILATION) {
-			String errMsg = NotesErrorUtils.errToString(result); // "Formula Error"
+		if (result.getMaskedValue() == INotesErrorConstants.ERR_FORMULA_COMPILATION) {
+			String errMsg = result.toErrorString(); // "Formula Error"
 			String compileErrorReason = NotesErrorUtils.errToString(retCompileError.getValue());
 
 			throw new FormulaCompilationException(result, errMsg, formula,
 					compileErrorReason,
-					retCompileError.getValue(),
+					(short)retCompileError.getValue(),
 					retCompileErrorLine.getValue(),
 					retCompileErrorColumn.getValue(),
 					retCompileErrorOffset.getValue(),
 					retCompileErrorLength.getValue());
 		}
-		NotesErrorUtils.checkResult(result);
+		result.orElseThrow();
 		m_hFormula = rethFormula;
 		m_compiledFormulaLength = retFormulaLength.getValue() & 0xffff;
 		
@@ -117,8 +119,7 @@ public class JNAFormulaAllocations extends APIObjectAllocations<JNAFormula> {
 			return Mem.OSLockObject(handleByVal);
 		});
 		
-		result = NotesCAPI.get().NSFComputeStart(computeFlags, m_ptrCompiledFormula, rethCompute);
-		NotesErrorUtils.checkResult(result);
+		NotesCAPI.get().NSFComputeStart(word(computeFlags), m_ptrCompiledFormula, rethCompute).orElseThrow();
 		
 		m_hCompute = rethCompute;
 	}
@@ -150,8 +151,7 @@ public class JNAFormulaAllocations extends APIObjectAllocations<JNAFormula> {
 					return 0;
 				}
 				
-				short result = NotesCAPI.get().NSFComputeStop(handleByVal);
-				NotesErrorUtils.checkResult(result);
+				NotesCAPI.get().NSFComputeStop(handleByVal).orElseThrow();
 				m_hCompute.setDisposed();
 				m_hCompute = null;
 				
@@ -167,8 +167,7 @@ public class JNAFormulaAllocations extends APIObjectAllocations<JNAFormula> {
 				
 				Mem.OSUnlockObject(handleByVal);
 				
-				short result = Mem.OSMemFree(handleByVal);
-				NotesErrorUtils.checkResult(result);
+				Mem.OSMemFree(handleByVal).orElseThrow();
 				
 				m_hFormula.setDisposed();
 				m_hFormula = null;

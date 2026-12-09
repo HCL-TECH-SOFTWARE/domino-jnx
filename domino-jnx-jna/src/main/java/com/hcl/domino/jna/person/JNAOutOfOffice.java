@@ -16,6 +16,7 @@
  */
 package com.hcl.domino.jna.person;
 
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
 import java.lang.ref.ReferenceQueue;
 import java.text.MessageFormat;
 import java.time.temporal.TemporalAccessor;
@@ -24,12 +25,12 @@ import com.hcl.domino.commons.data.DefaultDominoDateRange;
 import com.hcl.domino.commons.gc.APIObjectAllocations;
 import com.hcl.domino.commons.gc.IAPIObject;
 import com.hcl.domino.commons.gc.IGCDominoClient;
-import com.hcl.domino.commons.util.NotesErrorUtils;
 import com.hcl.domino.data.DominoDateRange;
 import com.hcl.domino.data.DominoDateTime;
 import com.hcl.domino.data.IAdaptable;
 import com.hcl.domino.jna.BaseJNAAPIObject;
 import com.hcl.domino.jna.data.JNADominoDateTime;
+import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.DisposableMemory;
 import com.hcl.domino.jna.internal.NotesStringUtils;
 import com.hcl.domino.jna.internal.capi.NotesCAPI;
@@ -42,7 +43,6 @@ import com.hcl.domino.person.Person;
 import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 import com.sun.jna.ptr.IntByReference;
-import com.sun.jna.ptr.ShortByReference;
 
 public class JNAOutOfOffice extends BaseJNAAPIObject<JNAOOOContextAllocations> implements OutOfOffice {
 	
@@ -85,9 +85,8 @@ public class JNAOutOfOffice extends BaseJNAAPIObject<JNAOOOContextAllocations> i
 		
 		JNAOOOContextAllocations allocations = getAllocations();
 		synchronized (allocations) {
-			short result = NotesCAPI.get().OOOGetAwayPeriod(allocations.getOOOPointer(), tdStartAwayStruct, tdEndAwayStruct);
-			NotesErrorUtils.checkResult(result);
-			
+			NotesCAPI.get().OOOGetAwayPeriod(allocations.getOOOPointer(), tdStartAwayStruct, tdEndAwayStruct)
+			  .orElseThrow();
 		}
 		
 		DominoDateTime tdStartAway = new JNADominoDateTime(tdStartAwayStruct);
@@ -104,8 +103,8 @@ public class JNAOutOfOffice extends BaseJNAAPIObject<JNAOOOContextAllocations> i
 		
 		JNAOOOContextAllocations allocations = getAllocations();
 		synchronized (allocations) {
-			short result = NotesCAPI.get().OOOGetExcludeInternet(allocations.getOOOPointer(), bExcludeInternet);
-			NotesErrorUtils.checkResult(result);
+			NotesCAPI.get().OOOGetExcludeInternet(allocations.getOOOPointer(), bExcludeInternet)
+			  .orElseThrow();
 		}
 		
 		return bExcludeInternet.getValue()==1;
@@ -117,8 +116,8 @@ public class JNAOutOfOffice extends BaseJNAAPIObject<JNAOOOContextAllocations> i
 		
 		JNAOOOContextAllocations allocations = getAllocations();
 		synchronized (allocations) {
-			short result = NotesCAPI.get().OOOSetExcludeInternet(allocations.getOOOPointer(), exclude ? 1 : 0);
-			NotesErrorUtils.checkResult(result);
+			NotesCAPI.get().OOOSetExcludeInternet(allocations.getOOOPointer(), exclude ? 1 : 0)
+			  .orElseThrow();
 		}
 	}
 
@@ -140,13 +139,13 @@ public class JNAOutOfOffice extends BaseJNAAPIObject<JNAOOOContextAllocations> i
 	public void getState(Ref<OOOType> retType, Ref<Boolean> retIsEnabled) {
 		checkDisposed();
 
-		ShortByReference retVersion = new ShortByReference();
-		ShortByReference retState = new ShortByReference();
+		WordByReference retVersion = new WordByReference();
+		WordByReference retState = new WordByReference();
 
 		JNAOOOContextAllocations allocations = getAllocations();
 		synchronized (allocations) {
-			short result = NotesCAPI.get().OOOGetState(allocations.getOOOPointer(), retVersion, retState);
-			NotesErrorUtils.checkResult(result);
+			NotesCAPI.get().OOOGetState(allocations.getOOOPointer(), retVersion, retState)
+			  .orElseThrow();
 		}
 
 		if (retType!=null) {
@@ -175,8 +174,8 @@ public class JNAOutOfOffice extends BaseJNAAPIObject<JNAOOOContextAllocations> i
 		try(DisposableMemory retSubject = new DisposableMemory(NotesConstants.OOOPROF_MAX_BODY_SIZE)) {
 			JNAOOOContextAllocations allocations = getAllocations();
 			synchronized (allocations) {
-				short result = NotesCAPI.get().OOOGetGeneralSubject(allocations.getOOOPointer(), retSubject);
-				NotesErrorUtils.checkResult(result);
+				NotesCAPI.get().OOOGetGeneralSubject(allocations.getOOOPointer(), retSubject)
+				  .orElseThrow();
 			}
 			
 			String subject = NotesStringUtils.fromLMBCS(retSubject, -1);
@@ -191,21 +190,20 @@ public class JNAOutOfOffice extends BaseJNAAPIObject<JNAOOOContextAllocations> i
 		JNAOOOContextAllocations allocations = getAllocations();
 		synchronized (allocations) {
 			//first get the length
-			ShortByReference retGeneralMessageLen = new ShortByReference();
+			WordByReference retGeneralMessageLen = new WordByReference();
 			
-			short result = NotesCAPI.get().OOOGetGeneralMessage(allocations.getOOOPointer(), null, retGeneralMessageLen);
-			NotesErrorUtils.checkResult(result);
+			NotesCAPI.get().OOOGetGeneralMessage(allocations.getOOOPointer(), null, retGeneralMessageLen)
+			  .orElseThrow();
 			
-			int iGeneralMessageLen = retGeneralMessageLen.getValue() & 0xffff;
+			int iGeneralMessageLen = retGeneralMessageLen.getValue();
 			if (iGeneralMessageLen==0) {
 				return ""; //$NON-NLS-1$
 			}
 			
 			try(DisposableMemory retMessage = new DisposableMemory(iGeneralMessageLen + 1)) {
-				result = NotesCAPI.get().OOOGetGeneralMessage(allocations.getOOOPointer(), retMessage, retGeneralMessageLen);
-				NotesErrorUtils.checkResult(result);
-				String msg = NotesStringUtils.fromLMBCS(retMessage, retGeneralMessageLen.getValue());
-				return msg;
+				NotesCAPI.get().OOOGetGeneralMessage(allocations.getOOOPointer(), retMessage, retGeneralMessageLen)
+				  .orElseThrow();
+				return NotesStringUtils.fromLMBCS(retMessage, retGeneralMessageLen.getValue());
 			}
 		}
 	}
@@ -219,8 +217,8 @@ public class JNAOutOfOffice extends BaseJNAAPIObject<JNAOOOContextAllocations> i
 			NotesTimeDateStruct.ByValue tdStartWayByVal = NotesTimeDateStruct.ByValue.newInstance(JNADominoDateTime.from(tdStartAway).getInnards());
 			NotesTimeDateStruct.ByValue tdEndWayByVal = NotesTimeDateStruct.ByValue.newInstance(JNADominoDateTime.from(tdEndAway).getInnards());
 			
-			short result = NotesCAPI.get().OOOSetAwayPeriod(allocations.getOOOPointer(), tdStartWayByVal, tdEndWayByVal);
-			NotesErrorUtils.checkResult(result);
+			NotesCAPI.get().OOOSetAwayPeriod(allocations.getOOOPointer(), tdStartWayByVal, tdEndWayByVal)
+			  .orElseThrow();
 		}
 	}
 
@@ -230,8 +228,8 @@ public class JNAOutOfOffice extends BaseJNAAPIObject<JNAOOOContextAllocations> i
 		
 		JNAOOOContextAllocations allocations = getAllocations();
 		synchronized (allocations) {
-			short result = NotesCAPI.get().OOOEnable(allocations.getOOOPointer(), enabled ? 1 : 0);
-			NotesErrorUtils.checkResult(result);
+			NotesCAPI.get().OOOEnable(allocations.getOOOPointer(), enabled ? 1 : 0)
+			  .orElseThrow();
 		}
 	}
 
@@ -243,8 +241,8 @@ public class JNAOutOfOffice extends BaseJNAAPIObject<JNAOOOContextAllocations> i
 		
 		JNAOOOContextAllocations allocations = getAllocations();
 		synchronized (allocations) {
-			short result = NotesCAPI.get().OOOSetGeneralSubject(allocations.getOOOPointer(), subjectMem, displayReturnDate ? 1 : 0);
-			NotesErrorUtils.checkResult(result);
+			NotesCAPI.get().OOOSetGeneralSubject(allocations.getOOOPointer(), subjectMem, displayReturnDate ? 1 : 0)
+			  .orElseThrow();
 		}
 	}
 
@@ -259,8 +257,8 @@ public class JNAOutOfOffice extends BaseJNAAPIObject<JNAOOOContextAllocations> i
 		
 		JNAOOOContextAllocations allocations = getAllocations();
 		synchronized (allocations) {
-			short result = NotesCAPI.get().OOOSetGeneralMessage(allocations.getOOOPointer(), msgMem, (short) (msgMem.size() & 0xffff));
-			NotesErrorUtils.checkResult(result);
+			NotesCAPI.get().OOOSetGeneralMessage(allocations.getOOOPointer(), msgMem, word(msgMem.size()))
+			  .orElseThrow();
 		}
 	}
 

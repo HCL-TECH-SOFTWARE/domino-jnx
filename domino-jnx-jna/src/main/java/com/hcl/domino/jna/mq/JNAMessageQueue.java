@@ -16,6 +16,7 @@
  */
 package com.hcl.domino.jna.mq;
 
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
 import java.io.ByteArrayOutputStream;
 import java.io.UnsupportedEncodingException;
 import java.lang.ref.ReferenceQueue;
@@ -38,12 +39,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import com.hcl.domino.DominoException;
+import com.hcl.domino.commons.data.types.StatusImpl;
 import com.hcl.domino.commons.errors.INotesErrorConstants;
 import com.hcl.domino.commons.gc.APIObjectAllocations;
 import com.hcl.domino.commons.gc.IAPIObject;
 import com.hcl.domino.commons.gc.IGCDominoClient;
-import com.hcl.domino.commons.util.NotesErrorUtils;
+import com.hcl.domino.data.types.STATUS;
 import com.hcl.domino.jna.BaseJNAAPIObject;
+import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.DisposableMemory;
 import com.hcl.domino.jna.internal.NotesStringUtils;
 import com.hcl.domino.jna.internal.callbacks.NotesCallbacks;
@@ -54,7 +57,6 @@ import com.hcl.domino.mq.MessageQueue;
 import com.hcl.domino.mq.MessageQueue.IMQCallback.Action;
 import com.hcl.domino.mq.MessageQueues;
 import com.sun.jna.Memory;
-import com.sun.jna.ptr.ShortByReference;
 
 /**
  * Implementation of the Domino message-queue as a {@link BlockingQueue}.
@@ -187,21 +189,22 @@ public class JNAMessageQueue extends BaseJNAAPIObject<JNAMessageQueueAllocations
       return 0;
     };
 
-    final ShortByReference retMsgLength = new ShortByReference();
-    short result;
+    final WordByReference retMsgLength = new WordByReference();
+    STATUS result;
     try {
       // AccessController call required to prevent SecurityException when running in XPages
-      result = AccessController.doPrivileged((PrivilegedExceptionAction<Short>) () -> NotesCAPI
-          .get().MQScan(getAllocations().getMessageQueueHandle(), buffer, (short) (length & 0xffff),
-              0, cCallback, null, retMsgLength));
+      result = AccessController.doPrivileged((PrivilegedExceptionAction<STATUS>) () ->
+        NotesCAPI.get().MQScan(getAllocations().getMessageQueueHandle(), buffer, word(length),
+              0, cCallback, null, retMsgLength)
+      );
     } catch (PrivilegedActionException e) {
       if (e.getCause() instanceof RuntimeException) {
         throw (RuntimeException) e.getCause();
       } else {
-        throw new DominoException(0, "Error scanning message queue", e);
+        throw new DominoException(StatusImpl.NOERROR, "Error scanning message queue", e);
       }
     }
-    NotesErrorUtils.checkResult(result);
+    result.orElseThrow();
 
     return retMsgLength.getValue() & 0xffff;
   }
@@ -250,9 +253,9 @@ public class JNAMessageQueue extends BaseJNAAPIObject<JNAMessageQueueAllocations
           NotesConstants.MQ_MAX_MSGSIZE, length));
     }
 
-    short result = NotesCAPI.get().MQPut(getAllocations().getMessageQueueHandle(),
-        (short) (priority & 0xffff), buffer, (short) (length & 0xffff), 0);
-    NotesErrorUtils.checkResult(result);
+    NotesCAPI.get().MQPut(getAllocations().getMessageQueueHandle(),
+        word(priority), buffer, word(length), 0)
+      .orElseThrow();
   }
 
   /**
@@ -287,13 +290,12 @@ public class JNAMessageQueue extends BaseJNAAPIObject<JNAMessageQueueAllocations
           NotesConstants.MQ_MAX_MSGSIZE, length));
     }
 
-    ShortByReference retMsgLength = new ShortByReference();
+    WordByReference retMsgLength = new WordByReference();
 
-    short result = NotesCAPI.get().MQGet(getAllocations().getMessageQueueHandle(), buffer,
-        (short) (length & 0xffff),
+    NotesCAPI.get().MQGet(getAllocations().getMessageQueueHandle(), buffer,
+        word(length),
         waitForMessage ? NotesConstants.MQ_WAIT_FOR_MSG : 0,
-        timeoutMillis, retMsgLength);
-    NotesErrorUtils.checkResult(result);
+        timeoutMillis, retMsgLength).orElseThrow();
 
     return retMsgLength.getValue();
   }
@@ -303,28 +305,28 @@ public class JNAMessageQueue extends BaseJNAAPIObject<JNAMessageQueueAllocations
     checkDisposed();
 
     try (DisposableMemory buffer = new DisposableMemory(NotesConstants.MQ_MAX_MSGSIZE)) {
-      ShortByReference retMsgLength = new ShortByReference();
+      WordByReference retMsgLength = new WordByReference();
 
       long millis = unit.toMillis(timeout);
       if (millis > Integer.MAX_VALUE) {
         throw new IllegalArgumentException(MessageFormat
             .format("Timeout value {0} is larger than Integer.MAX_VALUE", Long.toString(millis)));
       }
-      short result = NotesCAPI.get().MQGet(getAllocations().getMessageQueueHandle(), buffer,
-          (short) (NotesConstants.MQ_MAX_MSGSIZE & 0xffff),
+      STATUS result = NotesCAPI.get().MQGet(getAllocations().getMessageQueueHandle(), buffer,
+          word(NotesConstants.MQ_MAX_MSGSIZE),
           NotesConstants.MQ_WAIT_FOR_MSG,
           (int) millis, retMsgLength);
-      if (result == INotesErrorConstants.ERR_MQ_EMPTY) {
+      if (result.getMaskedValue()== INotesErrorConstants.ERR_MQ_EMPTY) {
         return Optional.empty();
-      } else if (result == INotesErrorConstants.ERR_MQ_TIMEOUT) {
+      } else if (result.getMaskedValue() == INotesErrorConstants.ERR_MQ_TIMEOUT) {
         return Optional.empty();
-      } else if (result == INotesErrorConstants.ERR_MQ_QUITTING) {
+      } else if (result.getMaskedValue() == INotesErrorConstants.ERR_MQ_QUITTING) {
         throw new InterruptedException("Received ERR_MQ_QUITTING");
       }
-      NotesErrorUtils.checkResult(result);
+      result.orElseThrow();
 
       return Optional
-          .of(NotesStringUtils.fromLMBCS(buffer, Short.toUnsignedInt(retMsgLength.getValue())));
+          .of(NotesStringUtils.fromLMBCS(buffer, retMsgLength.getValue()));
     }
   }
 

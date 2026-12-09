@@ -16,21 +16,23 @@
  */
 package com.hcl.domino.jna.internal.views;
 
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map.Entry;
-
 import com.hcl.domino.commons.errors.INotesErrorConstants;
 import com.hcl.domino.commons.util.NotesErrorUtils;
-import com.hcl.domino.commons.util.StringUtil;
+import com.hcl.domino.data.types.STATUS;
 import com.hcl.domino.exception.FormulaCompilationException;
+import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.Mem;
 import com.hcl.domino.jna.internal.NotesStringUtils;
 import com.hcl.domino.jna.internal.capi.NotesCAPI;
 import com.hcl.domino.jna.internal.gc.handles.DHANDLE;
 import com.hcl.domino.jna.internal.gc.handles.LockUtil;
+import com.hcl.domino.util.JNXStringUtil;
 import com.sun.jna.Memory;
 import com.sun.jna.ptr.ShortByReference;
 
@@ -55,29 +57,23 @@ public class ViewFormulaCompiler {
 		Memory selectionFormulaMem = NotesStringUtils.toLMBCS(selectionFormula, false);
 		short selectionFormulaLength = (short) (selectionFormulaMem.size() & 0xffff);
 
-		ShortByReference retFormulaLength = new ShortByReference();
-		retFormulaLength.setValue((short) 0);
-		ShortByReference retCompileError = new ShortByReference();
-		retCompileError.setValue((short) 0);
-		ShortByReference retCompileErrorLine = new ShortByReference();
-		retCompileErrorLine.setValue((short) 0);
-		ShortByReference retCompileErrorColumn = new ShortByReference();
-		retCompileErrorColumn.setValue((short) 0);
-		ShortByReference retCompileErrorOffset = new ShortByReference();
-		retCompileErrorOffset.setValue((short) 0);
-		ShortByReference retCompileErrorLength = new ShortByReference();
-		retCompileErrorLength.setValue((short) 0);
+		WordByReference retFormulaLength = new WordByReference();
+		ShortByReference retCompileError = new ShortByReference((short)0);
+		WordByReference retCompileErrorLine = new WordByReference();
+		WordByReference retCompileErrorColumn = new WordByReference();
+		WordByReference retCompileErrorOffset = new WordByReference();
+		WordByReference retCompileErrorLength = new WordByReference();
 
 		DHANDLE.ByReference rethViewFormula = DHANDLE.newInstanceByReference();
 		rethViewFormula.clear();
 		
-		short result = NotesCAPI.get().NSFFormulaCompile(formulaName, formulaNameLength, selectionFormulaMem, selectionFormulaLength,
+		STATUS result = NotesCAPI.get().NSFFormulaCompile(formulaName, word(formulaNameLength), selectionFormulaMem, word(selectionFormulaLength),
 				rethViewFormula,
 				retFormulaLength, retCompileError, retCompileErrorLine, retCompileErrorColumn, retCompileErrorOffset,
 				retCompileErrorLength);
 		
-		if (result == INotesErrorConstants.ERR_FORMULA_COMPILATION) {
-			String errMsg = NotesErrorUtils.errToString(result); // "Formula Error"
+		if (result.getMaskedValue() == INotesErrorConstants.ERR_FORMULA_COMPILATION) {
+			String errMsg = result.toErrorString(); // "Formula Error"
 			String compileErrorReason = NotesErrorUtils.errToString(retCompileError.getValue());
 
 			throw new FormulaCompilationException(result, errMsg, selectionFormula,
@@ -88,7 +84,7 @@ public class ViewFormulaCompiler {
 					retCompileErrorOffset.getValue(),
 					retCompileErrorLength.getValue());
 		}
-		NotesErrorUtils.checkResult(result);
+		result.orElseThrow();
 		
 		if (columnItemNamesAndFormulas!=null) {
 			boolean errorCompilingColumns = true;
@@ -105,39 +101,32 @@ public class ViewFormulaCompiler {
 					short columnItemNameLength = (short) (columnItemNameMem.size() & 0xffff);
 
 					//add summary item definition for column
-					result = LockUtil.lockHandle(rethViewFormula, (viewFormulaHandleByValue) -> {
-						return NotesCAPI.get().NSFFormulaSummaryItem(viewFormulaHandleByValue, columnItemNameMem, columnItemNameLength);
+					LockUtil.lockHandle(rethViewFormula, (viewFormulaHandleByValue) -> {
+						return NotesCAPI.get().NSFFormulaSummaryItem(viewFormulaHandleByValue, columnItemNameMem, word(columnItemNameLength)).orElseThrow();
 					});
-					NotesErrorUtils.checkResult(result);
 
 					String columnFormula = currEntry.getValue().trim();
 					
-					if (!StringUtil.isEmpty(columnFormula)) {
+					if (!JNXStringUtil.isEmpty(columnFormula)) {
 						//if we have a column formula, compile it and add it to the view formula
 						Memory columnFormulaMem = NotesStringUtils.toLMBCS(columnFormula, false);
 						short columnFormulaLength = (short) (columnFormulaMem.size() & 0xffff);
 						
-						ShortByReference retColumnFormulaLength = new ShortByReference();
-						retColumnFormulaLength.setValue((short) 0);
+						WordByReference retColumnFormulaLength = new WordByReference();
 						ShortByReference retColumnCompileError = new ShortByReference();
-						retColumnCompileError.setValue((short) 0);
-						ShortByReference retColumnCompileErrorLine = new ShortByReference();
-						retColumnCompileErrorLine.setValue((short) 0);
-						ShortByReference retColumnCompileErrorColumn = new ShortByReference();
-						retColumnCompileErrorColumn.setValue((short) 0);
-						ShortByReference retColumnCompileErrorOffset = new ShortByReference();
-						retColumnCompileErrorOffset.setValue((short) 0);
-						ShortByReference retColumnCompileErrorLength = new ShortByReference();
-						retColumnCompileErrorLength.setValue((short) 0);
+						WordByReference retColumnCompileErrorLine = new WordByReference();
+						WordByReference retColumnCompileErrorColumn = new WordByReference();
+						WordByReference retColumnCompileErrorOffset = new WordByReference();
+						WordByReference retColumnCompileErrorLength = new WordByReference();
 						
 						DHANDLE.ByReference rethColumnFormula = DHANDLE.newInstanceByReference();
 						
-						result = NotesCAPI.get().NSFFormulaCompile(columnItemNameMem, columnItemNameLength, columnFormulaMem,
-								columnFormulaLength, rethColumnFormula, retColumnFormulaLength, retColumnCompileError, retColumnCompileErrorLine,
+						result = NotesCAPI.get().NSFFormulaCompile(columnItemNameMem, word(columnItemNameLength), columnFormulaMem,
+								word(columnFormulaLength), rethColumnFormula, retColumnFormulaLength, retColumnCompileError, retColumnCompileErrorLine,
 								retColumnCompileErrorColumn, retColumnCompileErrorOffset, retColumnCompileErrorOffset);
 						
-						if (result == INotesErrorConstants.ERR_FORMULA_COMPILATION) {
-							String errMsg = NotesErrorUtils.errToString(result); // "Formula Error"
+						if (result.getMaskedValue() == INotesErrorConstants.ERR_FORMULA_COMPILATION) {
+							String errMsg = result.toErrorString(); // "Formula Error"
 							String compileErrorReason = NotesErrorUtils.errToString(retCompileError.getValue());
 
 							throw new FormulaCompilationException(result, errMsg, columnFormula,
@@ -148,7 +137,7 @@ public class ViewFormulaCompiler {
 									retColumnCompileErrorOffset.getValue(),
 									retColumnCompileErrorLength.getValue());
 						}
-						NotesErrorUtils.checkResult(result);
+						result.orElseThrow();
 
 						if (rethColumnFormula.isNull()) {
 							throw new IllegalStateException(MessageFormat.format("Column formula handle is 0 for formula: {0}", columnFormula));
@@ -157,16 +146,16 @@ public class ViewFormulaCompiler {
 						columnFormulaHandlesToDisposeOnError.add(rethColumnFormula);
 						
 						//merge formulas
-						result = LockUtil.lockHandles(
+						LockUtil.lockHandles(
 								rethColumnFormula,
 								rethViewFormula,
 								
 								(hColumnFormulaByVal, hViewFormulaByVal) -> {
-									return NotesCAPI.get().NSFFormulaMerge(hColumnFormulaByVal, hViewFormulaByVal);
+									return NotesCAPI.get().NSFFormulaMerge(hColumnFormulaByVal, hViewFormulaByVal)
+									      .orElseThrow();
 									
 								}
 								);
-						NotesErrorUtils.checkResult(result);
 					}
 				}
 				//all ok!
@@ -176,8 +165,7 @@ public class ViewFormulaCompiler {
 				//in any case free the compiled column memory
 				for (DHANDLE currColumnFormulaHandle : columnFormulaHandlesToDisposeOnError) {
 					LockUtil.lockHandle(currColumnFormulaHandle, (currColumnFormulaHandleByVal) -> {
-						short localResult = Mem.OSMemFree(currColumnFormulaHandleByVal);
-						NotesErrorUtils.checkResult(localResult);
+						Mem.OSMemFree(currColumnFormulaHandleByVal).orElseThrow();
 						return 0;
 					});
 				}
@@ -185,8 +173,7 @@ public class ViewFormulaCompiler {
 				//and if errors occurred compiling the columns, free the view formula memory as well
 				if (errorCompilingColumns) {
 					LockUtil.lockHandle(rethViewFormula, (hViewFormulaByVal) -> {
-						short localResult = Mem.OSMemFree(hViewFormulaByVal);
-						NotesErrorUtils.checkResult(localResult);
+						Mem.OSMemFree(hViewFormulaByVal).orElseThrow();
 						return 0;
 					});
 				}

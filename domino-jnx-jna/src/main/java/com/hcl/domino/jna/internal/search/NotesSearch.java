@@ -16,6 +16,9 @@
  */
 package com.hcl.domino.jna.internal.search;
 
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -26,8 +29,6 @@ import com.hcl.domino.DominoException;
 import com.hcl.domino.UserNamesList;
 import com.hcl.domino.commons.errors.INotesErrorConstants;
 import com.hcl.domino.commons.gc.APIObjectAllocations;
-import com.hcl.domino.commons.util.NotesErrorUtils;
-import com.hcl.domino.commons.util.StringUtil;
 import com.hcl.domino.commons.views.IItemTableData;
 import com.hcl.domino.commons.views.Search;
 import com.hcl.domino.data.Database.Action;
@@ -36,6 +37,7 @@ import com.hcl.domino.data.Database.OpenDocumentMode;
 import com.hcl.domino.data.Database.SearchMatch;
 import com.hcl.domino.data.DocumentClass;
 import com.hcl.domino.data.DominoDateTime;
+import com.hcl.domino.data.types.STATUS;
 import com.hcl.domino.dbdirectory.DirectorySearchQuery.SearchFlag;
 import com.hcl.domino.dbdirectory.FileType;
 import com.hcl.domino.exception.FormulaCompilationException;
@@ -61,6 +63,7 @@ import com.hcl.domino.jna.internal.views.NotesLookupResultBufferDecoder;
 import com.hcl.domino.jna.internal.views.ViewFormulaCompiler;
 import com.hcl.domino.misc.DominoEnumUtil;
 import com.hcl.domino.misc.NotesConstants;
+import com.hcl.domino.util.JNXStringUtil;
 import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 
@@ -385,7 +388,7 @@ public class NotesSearch {
       if (client.getBuildVersion("").getMajorVersion() >= 12) { //$NON-NLS-1$
         String str = System.getProperty(PROP_USELARGEDATA);
 
-        if (StringUtil.isEmpty(str)) {
+        if (JNXStringUtil.isEmpty(str)) {
           str = System.getenv(ENV_USELARGEDATA);
         }
 
@@ -488,7 +491,7 @@ public class NotesSearch {
         // hard coded innards to work around a date conversion issue for dates in the past
         since = new JNADominoDateTime(new int[] {-360000, -1054549587});
       }
-      if (StringUtil.isEmpty(viewTitle)) {
+      if (JNXStringUtil.isEmpty(viewTitle)) {
         // in R9, view title cannot be empty if filtering with IDTable
         viewTitle = "-"; //$NON-NLS-1$
       }
@@ -555,7 +558,6 @@ public class NotesSearch {
             } else {
               if (summaryBufferPtr != null && Pointer.nativeValue(summaryBufferPtr) != 0) {
                 boolean convertStringsLazily = true;
-                boolean convertNotesTimeDateToCalendar = false;
 
                 if (useSearchFlags.contains(SearchFlag.NOITEMNAMES)) {
                   // flag to just return the column values is used; so the
@@ -568,21 +570,21 @@ public class NotesSearch {
                     itemTableData =
                         NotesLookupResultBufferDecoder.decodeItemValueTableLargeWithColumnNames(db,
                             searchMatch.getNoteID(), columnFormulasFixedOrder, summaryBufferPtr,
-                            convertStringsLazily, convertNotesTimeDateToCalendar, false);
+                            convertStringsLazily, false);
                   } else {
                     itemTableData =
                         NotesLookupResultBufferDecoder.decodeItemValueTableWithColumnNames(db,
                             searchMatch.getNoteID(), columnFormulasFixedOrder, summaryBufferPtr,
-                            convertStringsLazily, convertNotesTimeDateToCalendar, false);
+                            convertStringsLazily, false);
                   }
                 } else {
                   if (hasLargeSearchSupport) {
                     itemTableData =
                         NotesLookupResultBufferDecoder.decodeItemTableLarge(summaryBufferPtr,
-                            convertStringsLazily, convertNotesTimeDateToCalendar, false);
+                            convertStringsLazily, false);
                   } else {
                     itemTableData = NotesLookupResultBufferDecoder.decodeItemTable(summaryBufferPtr,
-                        convertStringsLazily, convertNotesTimeDateToCalendar, false);
+                        convertStringsLazily, false);
                   }
                 }
               }
@@ -622,7 +624,7 @@ public class NotesSearch {
 
     DHANDLE.ByReference hFormula = DHANDLE.newInstanceByReference();
 
-    if (!StringUtil.isEmpty(formula)) {
+    if (!JNXStringUtil.isEmpty(formula)) {
       hFormula = ViewFormulaCompiler.compile(formula, columnFormulasFixedOrder);
     }
 
@@ -717,7 +719,7 @@ public class NotesSearch {
       JNADatabaseAllocations dbAllocations =
           (JNADatabaseAllocations) db.getAdapter(APIObjectAllocations.class);
 
-      short result;
+      STATUS result;
       try {
         result = LockUtil.lockHandles(
             dbAllocations.getDBHandle(),
@@ -732,7 +734,7 @@ public class NotesSearch {
                   viewTitleBuf, searchFlagsBitMaskFinal, searchFlags1Final, searchFlags2Final,
                   searchFlags3Final,
                   searchFlags4Final,
-                  (short) (noteClassMaskFinal & 0xffff), sinceStruct, apiCallback, null, retUntil,
+                  word(noteClassMaskFinal), sinceStruct, apiCallback, null, retUntil,
                   hNamesListByVal);
 
             });
@@ -749,8 +751,8 @@ public class NotesSearch {
         throw new DominoException(0, "Error searching database", invocationEx[0]);
       }
 
-      if (result != INotesErrorConstants.ERR_CANCEL) {
-        NotesErrorUtils.checkResult(result);
+      if (result.getMaskedValue() != INotesErrorConstants.ERR_CANCEL) {
+        result.orElseThrow();
       } else {
         return null;
       }
@@ -759,10 +761,9 @@ public class NotesSearch {
     } finally {
       // free handle of formula
       if (hFormula != null && !hFormula.isNull()) {
-        short result = LockUtil.lockHandle(hFormula, (hFormulaByVal) -> {
-          return Mem.OSMemFree(hFormulaByVal);
+        LockUtil.lockHandle(hFormula, (hFormulaByVal) -> {
+          return Mem.OSMemFree(hFormulaByVal).orElseThrow();
         });
-        NotesErrorUtils.checkResult(result);
       }
       if (tableWithHighOrderBit != null && tableWithHighOrderBitCanBeRecycled) {
         tableWithHighOrderBit.dispose();

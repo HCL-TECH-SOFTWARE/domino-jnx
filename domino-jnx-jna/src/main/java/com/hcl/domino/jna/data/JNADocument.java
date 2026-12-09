@@ -16,6 +16,7 @@
  */
 package com.hcl.domino.jna.data;
 
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
 import static java.text.MessageFormat.format;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -23,6 +24,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.lang.ref.ReferenceQueue;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
@@ -42,24 +44,30 @@ import java.util.GregorianCalendar;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import java.util.stream.StreamSupport;
 import com.hcl.domino.DominoException;
 import com.hcl.domino.admin.idvault.UserId;
 import com.hcl.domino.commons.constants.UpdateNote;
 import com.hcl.domino.commons.data.AbstractTypedAccess;
 import com.hcl.domino.commons.data.DefaultDominoDateRange;
 import com.hcl.domino.commons.data.DefaultDominoDateTime;
+import com.hcl.domino.commons.data.DefaultUserData;
 import com.hcl.domino.commons.data.IDefaultDocument;
+import com.hcl.domino.commons.data.DefaultDominoOriginatorId;
 import com.hcl.domino.commons.data.SignatureDataImpl;
+import com.hcl.domino.commons.data.types.StatusImpl;
+import com.hcl.domino.commons.data.types.TypedConstants;
+import com.hcl.domino.commons.data.types.WordImpl;
 import com.hcl.domino.commons.design.FormFieldImpl;
 import com.hcl.domino.commons.design.view.CollationDecoder;
 import com.hcl.domino.commons.design.view.CollationEncoder;
@@ -76,12 +84,13 @@ import com.hcl.domino.commons.mime.MimePartOptions;
 import com.hcl.domino.commons.mime.NotesMIMEPart;
 import com.hcl.domino.commons.mime.NotesMIMEPart.PartType;
 import com.hcl.domino.commons.richtext.DefaultRichTextList;
+import com.hcl.domino.commons.richtext.structures.DefaultOriginatorID;
 import com.hcl.domino.commons.structures.MemoryStructureUtil;
+import com.hcl.domino.commons.util.DominoUtils;
 import com.hcl.domino.commons.util.ListUtil;
 import com.hcl.domino.commons.util.NotesDateTimeUtils;
 import com.hcl.domino.commons.util.NotesErrorUtils;
 import com.hcl.domino.commons.util.NotesItemDataUtil;
-import com.hcl.domino.commons.util.StringUtil;
 import com.hcl.domino.data.Attachment;
 import com.hcl.domino.data.Attachment.Compression;
 import com.hcl.domino.data.AutoCloseableDocument;
@@ -99,8 +108,11 @@ import com.hcl.domino.data.IDTable;
 import com.hcl.domino.data.Item;
 import com.hcl.domino.data.Item.ItemFlag;
 import com.hcl.domino.data.ItemDataType;
+import com.hcl.domino.data.ItemDataTypeConstants;
 import com.hcl.domino.data.PreV3Author;
 import com.hcl.domino.data.UserData;
+import com.hcl.domino.data.types.STATUS;
+import com.hcl.domino.data.types.WORD;
 import com.hcl.domino.design.DesignAgent;
 import com.hcl.domino.design.DesignConstants;
 import com.hcl.domino.design.Form;
@@ -109,6 +121,7 @@ import com.hcl.domino.exception.ObjectDisposedException;
 import com.hcl.domino.jna.BaseJNAAPIObject;
 import com.hcl.domino.jna.JNADominoClient;
 import com.hcl.domino.jna.data.JNADatabaseObjectProducer.ObjectInfo;
+import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.AgentRunInfoDecoder;
 import com.hcl.domino.jna.internal.DisposableMemory;
 import com.hcl.domino.jna.internal.ItemDecoder;
@@ -139,6 +152,7 @@ import com.hcl.domino.jna.internal.structs.NotesUniversalNoteIdStruct;
 import com.hcl.domino.jna.misc.LMBCSCharsetProvider.LMBCSCharset;
 import com.hcl.domino.jna.richtext.JNARichtextWriter;
 import com.hcl.domino.jna.utils.JNADominoUtils;
+import com.hcl.domino.jna.utils.ThreadBuffers;
 import com.hcl.domino.misc.DominoEnumUtil;
 import com.hcl.domino.misc.JNXServiceFinder;
 import com.hcl.domino.misc.Loop;
@@ -156,8 +170,8 @@ import com.hcl.domino.richtext.structures.MemoryStructureWrapperService;
 import com.hcl.domino.richtext.structures.ObjectDescriptor;
 import com.hcl.domino.richtext.structures.OriginatorID;
 import com.hcl.domino.richtext.structures.RFC822ItemDesc;
+import com.hcl.domino.util.JNXStringUtil;
 import com.sun.jna.Memory;
-import com.sun.jna.Native;
 import com.sun.jna.Platform;
 import com.sun.jna.Pointer;
 import com.sun.jna.ptr.ByteByReference;
@@ -169,7 +183,25 @@ import jakarta.mail.internet.InternetHeaders;
 
 public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     implements IDefaultDocument, AutoCloseableDocument {
+
+  private static final Set<Class<?>> CONCRETE_SUPPORTED_JAVA_TYPES = Stream.of(
+    JNAFormula.class,
+    Date.class,
+    String.class,
+    DominoViewFormat.class,
+    DominoCalendarFormat.class,
+    DominoCollationInfo.class,
+    DefaultDominoDateRange.class,
+    DefaultDominoDateTime.class,
+    JNADominoDateTime.class,
+    DefaultUserData.class
+  ).collect(Collectors.toSet());
+  private static final Map<Class<?>, Optional<DocumentValueConverter>> CONVERTER_CACHE = new ConcurrentHashMap<>();
+  
   private Set<DocumentClass> m_documentClass;
+  private int noteId;
+  private Short flags;
+  private OriginatorID oidStruct;
   private AbstractTypedAccess m_typedAccess;
   private ThreadLocal<Set<Class<?>>> readingItemType = ThreadLocal.withInitial(HashSet::new);
   private boolean m_saveMessageOnSend;
@@ -183,7 +215,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
     DHANDLE handle = adaptable.getAdapter(DHANDLE.class);
     if (handle == null) {
-      throw new DominoException(0, "Missing expected note handle");
+      throw new DominoException(StatusImpl.NOERROR, "Missing expected note handle");
     }
     getAllocations().setNoteHandle(handle);
     getAllocations().setNoRecycle(noRecycle);
@@ -206,12 +238,15 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
       @Override
       protected <T> T getViaValueConverter(String itemName, Class<T> valueType, T defaultValue) {
-        DocumentValueConverter converter =
-            JNXServiceFinder.findServices(DocumentValueConverter.class)
+        Optional<DocumentValueConverter> optConverter = CONVERTER_CACHE.get(valueType);
+        if(optConverter == null) {
+          optConverter = JNXServiceFinder.findServices(DocumentValueConverter.class)
                 .filter(c -> c.supportsRead(valueType))
                 .sorted(Comparator.comparing(DocumentValueConverter::getPriority).reversed())
-                .findFirst()
-                .orElse(null);
+                .findFirst();
+            CONVERTER_CACHE.put(valueType, optConverter);
+        }
+        DocumentValueConverter converter = optConverter.get();
 
         if (converter != null) {
           if (readingItemType.get().contains(converter.getClass())) {
@@ -234,12 +269,15 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       @Override
       protected <T> List<T> getAsListViaValueConverter(String itemName, Class<T> valueType,
           List<T> defaultValue) {
-        DocumentValueConverter converter =
-            JNXServiceFinder.findServices(DocumentValueConverter.class)
+        Optional<DocumentValueConverter> optConverter = CONVERTER_CACHE.get(valueType);
+        if(optConverter == null) {
+          optConverter = JNXServiceFinder.findServices(DocumentValueConverter.class)
                 .filter(c -> c.supportsRead(valueType))
                 .sorted(Comparator.comparing(DocumentValueConverter::getPriority).reversed())
-                .findFirst()
-                .orElse(null);
+                .findFirst();
+            CONVERTER_CACHE.put(valueType, optConverter);
+        }
+        DocumentValueConverter converter = optConverter.get();
 
         if (converter != null) {
           if (readingItemType.get().contains(converter.getClass())) {
@@ -266,9 +304,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
   @Override
   public boolean isClosed() {
     JNADocumentAllocations allocations = getAllocations();
-    synchronized (allocations) {
-      return allocations.isDisposed();
-    }
+    return allocations.isDisposed();
   }
 
   @Override
@@ -373,311 +409,245 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       Pointer valuePtr, int valueLength) {
 
     short dataType = valuePtr.getShort(0);
-    int dataTypeAsInt = dataType & 0xffff;
 
-    boolean supportedType = false;
-    if (dataTypeAsInt == ItemDataType.TYPE_TEXT.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_TEXT_LIST.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_NUMBER.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_TIME.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_NUMBER_RANGE.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_TIME_RANGE.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_OBJECT.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_NOTEREF_LIST.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_COLLATION.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_VIEW_FORMAT.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_FORMULA.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_UNAVAILABLE.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_MIME_PART.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_RFC822_TEXT.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_COMPOSITE.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_CALENDAR_FORMAT.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_USERID.getValue()) {
-      supportedType = true;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_USERDATA.getValue()) {
-      supportedType = true;
-    }
-
-    if (!supportedType) {
-      throw new DominoException(
-          format("Data type for value of item {0} is currently unsupported: {1}", itemName,
-              dataTypeAsInt));
-    }
-
-    int checkDataType = valuePtr.getShort(0) & 0xffff;
+    // TODO switch to using offset methods
     Pointer valueDataPtr = valuePtr.share(2);
     int valueDataLength = valueLength - 2;
 
-    if (checkDataType != dataTypeAsInt) {
-      throw new IllegalStateException(
-          format("Value data type does not meet expected date type: found {0}, expected {1}",
-              checkDataType,
-              dataTypeAsInt));
-    }
-    if (dataTypeAsInt == ItemDataType.TYPE_TEXT.getValue()) {
-      String txtVal = (String) ItemDecoder.decodeTextValue(valueDataPtr, valueDataLength, false);
-      return txtVal == null ? Collections.emptyList() : Arrays.asList((Object) txtVal);
-    } else if (dataTypeAsInt == ItemDataType.TYPE_TEXT_LIST.getValue()) {
-      List<Object> textList = valueDataLength == 0 ? Collections.emptyList()
-          : ItemDecoder.decodeTextListValue(valueDataPtr, false);
-      return textList == null ? Collections.emptyList() : textList;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_NUMBER.getValue()) {
-      double numVal = ItemDecoder.decodeNumber(valueDataPtr, valueDataLength);
-      return Arrays.asList((Object) Double.valueOf(numVal));
-    } else if (dataTypeAsInt == ItemDataType.TYPE_NUMBER_RANGE.getValue()) {
-      List<Object> numberList = ItemDecoder.decodeNumberList(valueDataPtr, valueDataLength);
-      return numberList == null ? Collections.emptyList() : numberList;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_TIME.getValue()) {
-      DominoDateTime td = ItemDecoder.decodeTimeDateAsNotesTimeDate(valueDataPtr, valueDataLength);
-      return Arrays.asList((Object) td);
-    } else if (dataTypeAsInt == ItemDataType.TYPE_TIME_RANGE.getValue()) {
-      List<Object> tdValues = ItemDecoder.decodeTimeDateListAsNotesTimeDate(valueDataPtr);
-      return tdValues == null ? Collections.emptyList() : tdValues;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_OBJECT.getValue()) {
-      ObjectDescriptor objDescriptor =
-          JNAMemoryUtils.readStructure(ObjectDescriptor.class, valueDataPtr);
+    switch (dataType) {
+      case ItemDataTypeConstants.TYPE_TEXT:
+        String txtVal = (String) ItemDecoder.decodeTextValue(valueDataPtr, valueDataLength, false, 0);
+        return txtVal == null ? Collections.emptyList() : Arrays.asList((Object) txtVal);
+      case ItemDataTypeConstants.TYPE_TEXT_LIST:
+        List<Object> textList = valueDataLength == 0 ? Collections.emptyList()
+            : ItemDecoder.decodeTextListValue(valueDataPtr, false, 0);
+        return textList == null ? Collections.emptyList() : textList;
+      case ItemDataTypeConstants.TYPE_NUMBER:
+        double numVal = valueDataPtr.getDouble(0);
+        return Arrays.asList((Object) Double.valueOf(numVal));
+      case ItemDataTypeConstants.TYPE_NUMBER_RANGE:
+        List<Object> numberList = ItemDecoder.decodeNumberList(valueDataPtr, valueDataLength, 0);
+        return numberList == null ? Collections.emptyList() : numberList;
+      case ItemDataTypeConstants.TYPE_TIME:
+        DominoDateTime td = ItemDecoder.decodeTimeDateAsNotesTimeDate(valueDataPtr, valueDataLength, 0);
+        return Arrays.asList((Object) td);
+      case ItemDataTypeConstants.TYPE_TIME_RANGE:
+        List<Object> tdValues = ItemDecoder.decodeTimeDateListAsNotesTimeDate(valueDataPtr, 0);
+        return tdValues == null ? Collections.emptyList() : tdValues;
+      case ItemDataTypeConstants.TYPE_NOTEREF_LIST:
+        int numEntries = valueDataPtr.getShort(0) & 0xffff;
+        // skip LIST structure, clone data to prevent invalid memory access when buffer gets disposed
+        valueDataPtr = valueDataPtr.share(2);
+        List<Object> unids = new ArrayList<>();
+        for (int i = 0; i < numEntries; i++) {
+          byte[] unidBytes = valueDataPtr.getByteArray(0, JNANotesConstants.notesUniversalNoteIdSize);
+          Memory unidMem = new Memory(JNANotesConstants.notesUniversalNoteIdSize);
+          unidMem.write(0, unidBytes, 0, unidBytes.length);
+          NotesUniversalNoteIdStruct unidStruct = NotesUniversalNoteIdStruct.newInstance(unidMem);
+          unidStruct.read();
+          DominoUniversalNoteId unid = new JNADominoUniversalNoteId(unidStruct);
+          unids.add(unid);
 
-      int rrv = objDescriptor.getRRV();
-
-      ObjectDescriptor.ObjectType type =
-          objDescriptor.getObjectType().orElse(ObjectDescriptor.ObjectType.UNKNOWN);
-      switch (type) {
-        case FILE: {
-          Pointer fileObjectPtr = valueDataPtr;
-
-          NotesFileObjectStruct fileObject = NotesFileObjectStruct.newInstance(fileObjectPtr);
-          fileObject.read();
-
-          short compressionType = fileObject.CompressionType;
-          NotesTimeDateStruct fileCreated = Objects.requireNonNull(fileObject.FileCreated,
-              "Unexpected null value for fileObject.FileCreated");
-          NotesTimeDateStruct fileModified = Objects.requireNonNull(fileObject.FileModified,
-              "Unexpected null value for fileObject.FileModified");
-          DominoDateTime fileCreatedWrap = new JNADominoDateTime(fileCreated.Innards);
-          DominoDateTime fileModifiedWrap = new JNADominoDateTime(fileModified.Innards);
-
-          short fileNameLength = fileObject.FileNameLength;
-          long fileSize = Integer.toUnsignedLong(fileObject.FileSize);
-          short flags = fileObject.Flags;
-
-          Compression compression = null;
-          for (Compression currComp : Compression.values()) {
-            if (compressionType == currComp.getValue()) {
-              compression = currComp;
-              break;
-            }
+          valueDataPtr = valueDataPtr.share(JNANotesConstants.notesUniversalNoteIdSize);
+        }
+        return unids;
+      case ItemDataTypeConstants.TYPE_MIME_PART: {
+        NotesMIMEPartStruct mimePartStruct = NotesMIMEPartStruct.newInstance(valueDataPtr);
+        mimePartStruct.read();
+        int iByteCount = mimePartStruct.wByteCount & 0xffff;
+        int iBoundaryLen = mimePartStruct.wBoundaryLen & 0xffff;
+        int iHeadersLen = mimePartStruct.wHeadersLen & 0xffff;
+        Pointer mimeBoundaryStrPtr = valueDataPtr.share(JNANotesConstants.mimePartSize);
+        String boundaryStr = NotesStringUtils.fromLMBCS(mimeBoundaryStrPtr, iBoundaryLen);
+        while (boundaryStr.startsWith("\r\n")) { //$NON-NLS-1$
+          boundaryStr = boundaryStr.substring(2);
+        }
+        while (boundaryStr.endsWith("\r\n")) { //$NON-NLS-1$
+          boundaryStr = boundaryStr.substring(0, boundaryStr.length() - 2);
+        }
+        Pointer mimeHeadersPtr = mimeBoundaryStrPtr.share(mimePartStruct.wBoundaryLen & 0xffff);
+        String headers = NotesStringUtils.fromLMBCS(mimeHeadersPtr, iHeadersLen);
+        Pointer mimeDataPtr = mimeHeadersPtr.share(mimePartStruct.wHeadersLen & 0xffff);
+        byte[] data = mimeDataPtr.getByteArray(0, iByteCount - iBoundaryLen - iHeadersLen);
+        EnumSet<MimePartOptions> options = EnumSet.noneOf(MimePartOptions.class);
+        for (MimePartOptions currOpt : MimePartOptions.values()) {
+          if ((mimePartStruct.dwFlags & currOpt.getValue()) == currOpt.getValue()) {
+            options.add(currOpt);
           }
-
-          Pointer fileNamePtr = fileObjectPtr.share(JNANotesConstants.fileObjectSize);
-          String fileName = NotesStringUtils.fromLMBCS(fileNamePtr, fileNameLength);
-
-          JNAAttachment attInfo = new JNAAttachment(fileName, compression, flags, fileSize,
-              fileCreatedWrap, fileModifiedWrap, this,
-              itemBlockId, rrv);
-
-          return Arrays.asList((Object) attInfo);
         }
-        case ASSIST_RUNDATA: {
-          Optional<DesignAgent.LastRunInfo> info = AgentRunInfoDecoder
-              .decodeAgentRunInfo(getParentDatabase(), valueDataPtr, valueDataLength);
-          return info.isPresent() ? Arrays.asList(info) : Collections.emptyList();
+        byte cPartType = mimePartStruct.cPartType;
+        PartType partType;
+        if (cPartType == NotesConstants.MIME_PART_PROLOG) {
+          partType = PartType.PROLOG;
+        } else if (cPartType == NotesConstants.MIME_PART_BODY) {
+          partType = PartType.BODY;
+        } else if (cPartType == NotesConstants.MIME_PART_EPILOG) {
+          partType = PartType.EPILOG;
+        } else if (cPartType == NotesConstants.MIME_PART_RETRIEVE_INFO) {
+          partType = PartType.RETRIEVE_INFO;
+        } else if (cPartType == NotesConstants.MIME_PART_MESSAGE) {
+          partType = PartType.MESSAGE;
+        } else {
+          partType = null;
         }
-        default:
-          // TODO add support for other object types
-          break;
+        NotesMIMEPart mimePart =
+            new NotesMIMEPart(this, options, partType, boundaryStr, headers, data);
+        return Arrays.asList((Object) mimePart);
       }
-
-      // clone values because value data gets unlocked, preventing invalid memory access
-      NotesObjectDescriptorStruct clonedObjDescriptor = NotesObjectDescriptorStruct.newInstance();
-      clonedObjDescriptor.ObjectType =
-          objDescriptor.getObjectType().map(t -> t.getValue()).orElse((short) 0);
-      clonedObjDescriptor.RRV = objDescriptor.getRRV();
-      return Arrays.asList((Object) clonedObjDescriptor);
-    } else if (dataTypeAsInt == ItemDataType.TYPE_NOTEREF_LIST.getValue()) {
-      int numEntries = valueDataPtr.getShort(0) & 0xffff;
-
-      // skip LIST structure, clone data to prevent invalid memory access when buffer gets disposed
-      valueDataPtr = valueDataPtr.share(2);
-
-      List<Object> unids = new ArrayList<>();
-
-      for (int i = 0; i < numEntries; i++) {
-        byte[] unidBytes = valueDataPtr.getByteArray(0, JNANotesConstants.notesUniversalNoteIdSize);
-        Memory unidMem = new Memory(JNANotesConstants.notesUniversalNoteIdSize);
-        unidMem.write(0, unidBytes, 0, unidBytes.length);
-        NotesUniversalNoteIdStruct unidStruct = NotesUniversalNoteIdStruct.newInstance(unidMem);
-        unidStruct.read();
-        DominoUniversalNoteId unid = new JNADominoUniversalNoteId(unidStruct);
-        unids.add(unid);
-
-        valueDataPtr = valueDataPtr.share(JNANotesConstants.notesUniversalNoteIdSize);
-      }
-      return unids;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_COLLATION.getValue()) {
-      ByteBuffer data = valueDataPtr.getByteBuffer(0, valueDataLength);
-
-      DominoCollationInfo collateInfo = CollationDecoder.decodeCollation(data);
-      return Arrays.asList((Object) collateInfo);
-    } else if (dataTypeAsInt == ItemDataType.TYPE_VIEW_FORMAT.getValue()) {
-      ByteBuffer data = valueDataPtr.getByteBuffer(0, valueDataLength);
-
-      DominoViewFormat viewFormatInfo = ViewFormatDecoder.decodeViewFormat(this, data);
-      return Arrays.asList((Object) viewFormatInfo);
-    } else if (dataTypeAsInt == ItemDataType.TYPE_CALENDAR_FORMAT.getValue()) {
-      ByteBuffer data = valueDataPtr.getByteBuffer(0, valueDataLength);
-
-      DominoCalendarFormat calendarFormat = ViewFormatDecoder.decodeCalendarFormat(data);
-      return Arrays.asList((Object) calendarFormat);
-    } else if (dataTypeAsInt == ItemDataType.TYPE_FORMULA.getValue()) {
-      boolean isSelectionFormula = DesignConstants.VIEW_FORMULA_ITEM.equalsIgnoreCase(itemName)
-          && getDocumentClass().contains(DocumentClass.VIEW);
-
-      DHANDLE.ByReference rethFormulaText = DHANDLE.newInstanceByReference();
-      ShortByReference retFormulaTextLength = new ShortByReference();
-
-      short result = NotesCAPI.get().NSFFormulaDecompile(valueDataPtr, isSelectionFormula,
-          rethFormulaText, retFormulaTextLength);
-      NotesErrorUtils.checkResult(result);
-
-      return LockUtil.lockHandle(rethFormulaText, (hFormulaTextByVal) -> {
-        Pointer formulaPtr = Mem.OSLockObject(hFormulaTextByVal);
-        try {
-          int textLen = retFormulaTextLength.getValue() & 0xffff;
-          String formula = NotesStringUtils.fromLMBCS(formulaPtr, textLen);
-          return Arrays.asList((Object) formula);
-        } finally {
-          Mem.OSUnlockObject(hFormulaTextByVal);
-          short localResult = Mem.OSMemFree(hFormulaTextByVal);
-          NotesErrorUtils.checkResult(localResult);
+      case ItemDataTypeConstants.TYPE_RFC822_TEXT: {
+        // Read in the byte data and delegate to InternetHeaders
+        ByteBuffer buf = valueDataPtr.getByteBuffer(0, valueDataLength);
+        RFC822ItemDesc itemDesc = MemoryStructureUtil.forStructure(RFC822ItemDesc.class, () -> buf);
+        int bodyOffset = 14;
+        // Skip over NotesNative value
+        bodyOffset += itemDesc.getNotesNativeLength();
+        // Read the expected header name
+        String inetName =
+            NotesStringUtils.fromLMBCS(valueDataPtr.share(bodyOffset), itemDesc.getNameLength());
+        int dataLen =
+            itemDesc.getNameLength() + itemDesc.getDelimiterLength() + itemDesc.getBodyLength();
+        // Read in the item data
+        byte[] headerBytes = new byte[dataLen];
+        valueDataPtr.read(bodyOffset, headerBytes, 0, dataLen);
+        InternetHeaders headerHolder;
+        try (InputStream is = new ByteArrayInputStream(headerBytes)) {
+          headerHolder = new InternetHeaders(is);
+        } catch (MessagingException | IOException e) {
+          throw new DominoException("Exception while translating RFC 822 text", e);
         }
-      });
-    } else if (dataTypeAsInt == ItemDataType.TYPE_UNAVAILABLE.getValue()) {
-      return Collections.emptyList();
-    } else if (dataTypeAsInt == ItemDataType.TYPE_MIME_PART.getValue()) {
-      NotesMIMEPartStruct mimePartStruct = NotesMIMEPartStruct.newInstance(valueDataPtr);
-      mimePartStruct.read();
-
-      int iByteCount = mimePartStruct.wByteCount & 0xffff;
-      int iBoundaryLen = mimePartStruct.wBoundaryLen & 0xffff;
-      int iHeadersLen = mimePartStruct.wHeadersLen & 0xffff;
-
-      Pointer mimeBoundaryStrPtr = valueDataPtr.share(JNANotesConstants.mimePartSize);
-      String boundaryStr = NotesStringUtils.fromLMBCS(mimeBoundaryStrPtr, iBoundaryLen);
-      while (boundaryStr.startsWith("\r\n")) { //$NON-NLS-1$
-        boundaryStr = boundaryStr.substring(2);
+        String[] headers = headerHolder.getHeader(inetName);
+        return headers == null ? Collections.emptyList()
+            : Arrays.stream(headers).collect(Collectors.toList());
       }
-      while (boundaryStr.endsWith("\r\n")) { //$NON-NLS-1$
-        boundaryStr = boundaryStr.substring(0, boundaryStr.length() - 2);
+      case ItemDataTypeConstants.TYPE_COMPOSITE: {
+        @SuppressWarnings("unchecked")
+        List<Object> result = (List<Object>) (List<?>) getRichTextItem(itemName);
+        return result;
       }
+      case ItemDataTypeConstants.TYPE_OBJECT:
+        ObjectDescriptor objDescriptor =
+            JNAMemoryUtils.readStructure(ObjectDescriptor.class, valueDataPtr);
+        int rrv = objDescriptor.getRRV();
+        ObjectDescriptor.ObjectType type =
+            objDescriptor.getObjectType().orElse(ObjectDescriptor.ObjectType.UNKNOWN);
+        switch (type) {
+          case FILE: {
+            Pointer fileObjectPtr = valueDataPtr;
 
-      Pointer mimeHeadersPtr = mimeBoundaryStrPtr.share(mimePartStruct.wBoundaryLen & 0xffff);
-      String headers = NotesStringUtils.fromLMBCS(mimeHeadersPtr, iHeadersLen);
+            NotesFileObjectStruct fileObject = NotesFileObjectStruct.newInstance(fileObjectPtr);
+            fileObject.read();
 
-      Pointer mimeDataPtr = mimeHeadersPtr.share(mimePartStruct.wHeadersLen & 0xffff);
-      byte[] data = mimeDataPtr.getByteArray(0, iByteCount - iBoundaryLen - iHeadersLen);
+            short compressionType = fileObject.CompressionType;
+            NotesTimeDateStruct fileCreated = Objects.requireNonNull(fileObject.FileCreated,
+                "Unexpected null value for fileObject.FileCreated");
+            NotesTimeDateStruct fileModified = Objects.requireNonNull(fileObject.FileModified,
+                "Unexpected null value for fileObject.FileModified");
+            DominoDateTime fileCreatedWrap = new JNADominoDateTime(fileCreated.Innards);
+            DominoDateTime fileModifiedWrap = new JNADominoDateTime(fileModified.Innards);
 
-      EnumSet<MimePartOptions> options = EnumSet.noneOf(MimePartOptions.class);
+            short fileNameLength = fileObject.FileNameLength;
+            long fileSize = Integer.toUnsignedLong(fileObject.FileSize);
+            short flags = fileObject.Flags;
 
-      for (MimePartOptions currOpt : MimePartOptions.values()) {
-        if ((mimePartStruct.dwFlags & currOpt.getValue()) == currOpt.getValue()) {
-          options.add(currOpt);
+            Compression compression = null;
+            for (Compression currComp : Compression.values()) {
+              if (compressionType == currComp.getValue()) {
+                compression = currComp;
+                break;
+              }
+            }
+
+            Pointer fileNamePtr = fileObjectPtr.share(JNANotesConstants.fileObjectSize);
+            String fileName = NotesStringUtils.fromLMBCS(fileNamePtr, fileNameLength);
+
+            JNAAttachment attInfo = new JNAAttachment(fileName, compression, flags, fileSize,
+                fileCreatedWrap, fileModifiedWrap, this,
+                itemBlockId, rrv);
+
+            return Arrays.asList((Object) attInfo);
+          }
+          case ASSIST_RUNDATA: {
+            Optional<DesignAgent.LastRunInfo> info = AgentRunInfoDecoder
+                .decodeAgentRunInfo(getParentDatabase(), valueDataPtr, valueDataLength);
+            return info.isPresent() ? Arrays.asList(info) : Collections.emptyList();
+          }
+          default:
+            // TODO add support for other object types
+            break;
         }
+        // clone values because value data gets unlocked, preventing invalid memory access
+        NotesObjectDescriptorStruct clonedObjDescriptor = NotesObjectDescriptorStruct.newInstance();
+        clonedObjDescriptor.ObjectType =
+            objDescriptor.getObjectType().map(t -> t.getValue()).orElse((short) 0);
+        clonedObjDescriptor.RRV = objDescriptor.getRRV();
+        return Arrays.asList((Object) clonedObjDescriptor);
+      case ItemDataTypeConstants.TYPE_USERID: {
+        PreV3Author result =
+            NotesItemDataUtil.parsePreV3Author(valueDataPtr.getByteBuffer(0, valueDataLength));
+        return Arrays.asList((Object) result);
       }
-
-      byte cPartType = mimePartStruct.cPartType;
-      PartType partType;
-      if (cPartType == NotesConstants.MIME_PART_PROLOG) {
-        partType = PartType.PROLOG;
-      } else if (cPartType == NotesConstants.MIME_PART_BODY) {
-        partType = PartType.BODY;
-      } else if (cPartType == NotesConstants.MIME_PART_EPILOG) {
-        partType = PartType.EPILOG;
-      } else if (cPartType == NotesConstants.MIME_PART_RETRIEVE_INFO) {
-        partType = PartType.RETRIEVE_INFO;
-      } else if (cPartType == NotesConstants.MIME_PART_MESSAGE) {
-        partType = PartType.MESSAGE;
-      } else {
-        partType = null;
+      case ItemDataTypeConstants.TYPE_USERDATA: {
+        UserData result =
+            NotesItemDataUtil.parseUserData(valueDataPtr.getByteBuffer(0, valueDataLength));
+        return Arrays.asList((Object) result);
       }
-      NotesMIMEPart mimePart =
-          new NotesMIMEPart(this, options, partType, boundaryStr, headers, data);
-      return Arrays.asList((Object) mimePart);
-    } else if (dataTypeAsInt == ItemDataType.TYPE_RFC822_TEXT.getValue()) {
-      // Read in the byte data and delegate to InternetHeaders
-      ByteBuffer buf = valueDataPtr.getByteBuffer(0, valueDataLength);
-      RFC822ItemDesc itemDesc = MemoryStructureUtil.forStructure(RFC822ItemDesc.class, () -> buf);
-      int bodyOffset = 14;
-
-      // Skip over NotesNative value
-      bodyOffset += itemDesc.getNotesNativeLength();
-
-      // Read the expected header name
-      String inetName =
-          NotesStringUtils.fromLMBCS(valueDataPtr.share(bodyOffset), itemDesc.getNameLength());
-
-      int dataLen =
-          itemDesc.getNameLength() + itemDesc.getDelimiterLength() + itemDesc.getBodyLength();
-
-      // Read in the item data
-      byte[] headerBytes = new byte[dataLen];
-      valueDataPtr.read(bodyOffset, headerBytes, 0, dataLen);
-      InternetHeaders headerHolder;
-      try (InputStream is = new ByteArrayInputStream(headerBytes)) {
-        headerHolder = new InternetHeaders(is);
-      } catch (MessagingException | IOException e) {
-        throw new DominoException("Exception while translating RFC 822 text", e);
+      case ItemDataTypeConstants.TYPE_COLLATION: {
+        ByteBuffer data = valueDataPtr.getByteBuffer(0, valueDataLength);
+        DominoCollationInfo collateInfo = CollationDecoder.decodeCollation(data);
+        return Arrays.asList((Object) collateInfo);
       }
-      String[] headers = headerHolder.getHeader(inetName);
-      return headers == null ? Collections.emptyList()
-          : Arrays.stream(headers).collect(Collectors.toList());
-    } else if (dataTypeAsInt == ItemDataType.TYPE_COMPOSITE.getValue()) {
-      @SuppressWarnings("unchecked")
-      List<Object> result = (List<Object>) (List<?>) getRichTextItem(itemName);
-      return result;
-    } else if (dataTypeAsInt == ItemDataType.TYPE_USERID.getValue()) {
-      PreV3Author result =
-          NotesItemDataUtil.parsePreV3Author(valueDataPtr.getByteBuffer(0, valueDataLength));
-      return Arrays.asList((Object) result);
-    } else if (dataTypeAsInt == ItemDataType.TYPE_USERDATA.getValue()) {
-      UserData result =
-          NotesItemDataUtil.parseUserData(valueDataPtr.getByteBuffer(0, valueDataLength));
-      return Arrays.asList((Object) result);
-    } else {
-      throw new DominoException(
-          format("Data type for value of item {0} is currently unsupported: {1}", itemName,
-              dataTypeAsInt));
+      case ItemDataTypeConstants.TYPE_VIEW_FORMAT: {
+        ByteBuffer data = valueDataPtr.getByteBuffer(0, valueDataLength);
+        DominoViewFormat viewFormatInfo = ViewFormatDecoder.decodeViewFormat(this, data);
+        return Arrays.asList((Object) viewFormatInfo);
+      }
+      case ItemDataTypeConstants.TYPE_CALENDAR_FORMAT: {
+        ByteBuffer data = valueDataPtr.getByteBuffer(0, valueDataLength);
+        DominoCalendarFormat calendarFormat = ViewFormatDecoder.decodeCalendarFormat(data);
+        return Arrays.asList((Object) calendarFormat);
+      }
+      case ItemDataTypeConstants.TYPE_FORMULA:
+        boolean isSelectionFormula = DesignConstants.VIEW_FORMULA_ITEM.equalsIgnoreCase(itemName)
+            && getDocumentClass().contains(DocumentClass.VIEW);
+        DHANDLE.ByReference rethFormulaText = DHANDLE.newInstanceByReference();
+        WordByReference retFormulaTextLength = new WordByReference();
+        NotesCAPI.get().NSFFormulaDecompile(valueDataPtr, isSelectionFormula,
+            rethFormulaText, retFormulaTextLength).orElseThrow();
+        return LockUtil.lockHandle(rethFormulaText, (hFormulaTextByVal) -> {
+          Pointer formulaPtr = Mem.OSLockObject(hFormulaTextByVal);
+          try {
+            int textLen = retFormulaTextLength.getValue();
+            String formula = NotesStringUtils.fromLMBCS(formulaPtr, textLen);
+            return Arrays.asList((Object) formula);
+          } finally {
+            Mem.OSUnlockObject(hFormulaTextByVal);
+            Mem.OSMemFree(hFormulaTextByVal).orElseThrow();
+          }
+        });
+      case ItemDataTypeConstants.TYPE_UNAVAILABLE:
+        return Collections.emptyList();
+      default:
+        throw new DominoException(
+            format("Data type for value of item {0} is currently unsupported: {1}", itemName,
+                dataType));
     }
   }
 
   @Override
   public int getNoteID() {
     checkDisposed();
-    JNADocumentAllocations allocations = getAllocations();
-
-    try (DisposableMemory retNoteId = new DisposableMemory(4)) {
-      retNoteId.clear();
-
-      return LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
-        NotesCAPI.get().NSFNoteGetInfo(handleByVal, NotesConstants._NOTE_ID, retNoteId);
-        return retNoteId.getInt(0);
+    
+    if(this.noteId == 0) {
+      JNADocumentAllocations allocations = getAllocations();
+      
+      ByteBuffer retNoteId = ThreadBuffers.BUFFER_DWORD.get();
+      LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
+        NotesCAPI.get().NSFNoteGetInfo(handleByVal, TypedConstants._NOTE_ID, retNoteId);
+        return null;
       });
+      this.noteId = retNoteId.getInt(0);
     }
+    return this.noteId;
   }
 
   @Override
@@ -709,25 +679,24 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
    */
   private OriginatorID getOIDStruct() {
     checkDisposed();
-    JNADocumentAllocations allocations = getAllocations();
-
-    return LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
-      byte[] data;
-      try (DisposableMemory mem = new DisposableMemory(JNANotesConstants.oidSize)) {
-        NotesCAPI.get().NSFNoteGetInfo(handleByVal, NotesConstants._NOTE_OID, mem);
-
-        data = mem.getByteArray(0, JNANotesConstants.oidSize);
-      }
-
-      ByteBuffer buf = ByteBuffer.wrap(data);
-      return MemoryStructureUtil.forStructure(OriginatorID.class, () -> buf);
-    });
+    if(this.oidStruct == null) {
+      JNADocumentAllocations allocations = getAllocations();
+  
+      ByteBuffer buf = ByteBuffer.allocateDirect(JNANotesConstants.oidSize).order(ByteOrder.nativeOrder());
+      LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
+        NotesCAPI.get().NSFNoteGetInfo(handleByVal, TypedConstants._NOTE_OID, buf);
+        return null;
+      });
+      
+      this.oidStruct = new DefaultOriginatorID(buf);
+    }
+    return this.oidStruct;
   }
 
   @Override
   public DominoOriginatorId getOID() {
     OriginatorID oidStruct = getOIDStruct();
-    JNADominoOriginatorId oid = new JNADominoOriginatorId(oidStruct);
+    DefaultDominoOriginatorId oid = new DefaultDominoOriginatorId(oidStruct);
     return oid;
   }
 
@@ -755,49 +724,41 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     checkDisposed();
     JNADocumentAllocations allocations = getAllocations();
 
-    try (DisposableMemory retTimeDate = new DisposableMemory(JNANotesConstants.timeDateSize)) {
-      retTimeDate.clear();
-
-      return LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
-        NotesCAPI.get().NSFNoteGetInfo(handleByVal, NotesConstants._NOTE_MODIFIED, retTimeDate);
-        int[] innards = new int[] {retTimeDate.getInt(0), retTimeDate.getInt(4)};
-        return new DefaultDominoDateTime(innards);
-
-      });
-    }
+    ByteBuffer retTimeDate = ThreadBuffers.BUFFER_TIMEDATE.get();
+    LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
+      NotesCAPI.get().NSFNoteGetInfo(handleByVal, TypedConstants._NOTE_MODIFIED, retTimeDate);
+      return null;
+    });
+    int[] innards = new int[] {retTimeDate.getInt(0), retTimeDate.getInt(4)};
+    return new DefaultDominoDateTime(innards);
   }
 
   @Override
   public DominoDateTime getLastAccessed() {
     checkDisposed();
     JNADocumentAllocations allocations = getAllocations();
-
-    try (DisposableMemory retTimeDate = new DisposableMemory(JNANotesConstants.timeDateSize)) {
-      retTimeDate.clear();
-
-      return LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
-        NotesCAPI.get().NSFNoteGetInfo(handleByVal, NotesConstants._NOTE_ACCESSED, retTimeDate);
-        int[] innards = new int[] {retTimeDate.getInt(0), retTimeDate.getInt(4)};
-        return new DefaultDominoDateTime(innards);
-      });
-    }
+    
+    ByteBuffer retTimeDate = ThreadBuffers.BUFFER_TIMEDATE.get();
+    LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
+      NotesCAPI.get().NSFNoteGetInfo(handleByVal, TypedConstants._NOTE_ACCESSED, retTimeDate);
+      return null;
+    });
+    int[] innards = new int[] {retTimeDate.getInt(0), retTimeDate.getInt(4)};
+    return new DefaultDominoDateTime(innards);
   }
 
   @Override
   public DominoDateTime getAddedToFile() {
     checkDisposed();
     JNADocumentAllocations allocations = getAllocations();
-
-    try (DisposableMemory retTimeDate = new DisposableMemory(JNANotesConstants.timeDateSize)) {
-      retTimeDate.clear();
-
-      return LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
-        NotesCAPI.get().NSFNoteGetInfo(handleByVal, NotesConstants._NOTE_ADDED_TO_FILE,
-            retTimeDate);
-        int[] innards = new int[] {retTimeDate.getInt(0), retTimeDate.getInt(4)};
-        return new DefaultDominoDateTime(innards);
-      });
-    }
+    
+    ByteBuffer retTimeDate = ThreadBuffers.BUFFER_TIMEDATE.get();
+    LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
+      NotesCAPI.get().NSFNoteGetInfo(handleByVal, TypedConstants._NOTE_ADDED_TO_FILE, retTimeDate);
+      return null;
+    });
+    int[] innards = new int[] {retTimeDate.getInt(0), retTimeDate.getInt(4)};
+    return new DefaultDominoDateTime(innards);
   }
 
   @Override
@@ -932,28 +893,28 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
   private void getItems(final String searchForItemName, final IItemCallback callback) {
     checkDisposed();
 
-    Memory itemNameMem = StringUtil.isEmpty(searchForItemName) ? null
+    Memory itemNameMem = JNXStringUtil.isEmpty(searchForItemName) ? null
         : NotesStringUtils.toLMBCS(searchForItemName, false);
 
     int sizeOfBlockId = MemoryStructureUtil.sizeOf(BlockID.class);
     try (DisposableMemory itemBlockIdMem = new DisposableMemory(sizeOfBlockId);
         DisposableMemory valueBlockIdMem = new DisposableMemory(sizeOfBlockId);) {
-      ShortByReference retDataType = new ShortByReference();
+      WordByReference retDataType = new WordByReference();
       IntByReference retValueLen = new IntByReference();
 
       JNADocumentAllocations allocations = getAllocations();
-      short result = LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
+      STATUS result = LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
         return NotesCAPI.get().NSFItemInfo(noteHandleByVal, itemNameMem,
-            itemNameMem == null ? 0 : (short) (itemNameMem.size() & 0xffff),
+            word(itemNameMem == null ? 0 : itemNameMem.size()),
             itemBlockIdMem, retDataType, valueBlockIdMem, retValueLen);
       });
 
-      if (result == INotesErrorConstants.ERR_ITEM_NOT_FOUND) {
+      if (result.getMaskedValue() == INotesErrorConstants.ERR_ITEM_NOT_FOUND) {
         callback.itemNotFound();
         return;
       }
 
-      NotesErrorUtils.checkResult(result);
+      result.orElseThrow();
 
       BlockID itemBlockId = MemoryStructureUtil.forStructure(BlockID.class,
           itemBlockIdMem.getByteBuffer(0, sizeOfBlockId));
@@ -979,16 +940,16 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
         result = LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
           return NotesCAPI.get().NSFItemInfoNext(noteHandleByVal, itemBlockIdByVal,
-              itemNameMem, itemNameMem == null ? 0 : (short) (itemNameMem.size() & 0xffff),
+              itemNameMem, word(itemNameMem == null ? 0 : itemNameMem.size()),
               itemBlockIdMem, retDataType,
               valueBlockIdMem, retNextValueLen);
         });
 
-        if (result == INotesErrorConstants.ERR_ITEM_NOT_FOUND) {
+        if (result.getMaskedValue() == INotesErrorConstants.ERR_ITEM_NOT_FOUND) {
           return;
         }
 
-        NotesErrorUtils.checkResult(result);
+        result.orElseThrow();
 
         itemBlockId = MemoryStructureUtil.forStructure(BlockID.class,
             itemBlockIdMem.getByteBuffer(0, sizeOfBlockId));
@@ -1080,32 +1041,31 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       throw new RuntimeException(e);
     }
 
-    NotesErrorUtils
-        .checkResult(LockUtil.lockHandle(getAllocations().getNoteHandle(), (noteHandleByVal) -> {
-          LoopImpl loop = new LoopImpl();
-          NotesCallbacks.SECNABENUMPROC proc =
-              (pCallCtx, pCert, certSize, reserved1, reserved2) -> {
-                if (certSize < 0) {
-                  // DWORD larger than INT_MAX
-                  throw new UnsupportedOperationException(MessageFormat.format(
-                      "Unable to operate on certificate with size larger than {0} bytes",
-                      Integer.MAX_VALUE));
-                }
-                byte[] certData = pCert.getByteArray(0, certSize);
-                try (ByteArrayInputStream bais = new ByteArrayInputStream(certData)) {
-                  X509Certificate cert = (X509Certificate) cf.generateCertificate(bais);
-                  consumer.accept(cert, loop);
-                } catch (IOException e) {
-                  throw new UncheckedIOException(e);
-                } catch (CertificateException e) {
-                  throw new RuntimeException("Encountered exception when parsing certificate data",
-                      e);
-                }
+    LockUtil.lockHandle(getAllocations().getNoteHandle(), (noteHandleByVal) -> {
+        LoopImpl loop = new LoopImpl();
+        NotesCallbacks.SECNABENUMPROC proc =
+            (pCallCtx, pCert, certSize, reserved1, reserved2) -> {
+              if (certSize < 0) {
+                // DWORD larger than INT_MAX
+                throw new UnsupportedOperationException(MessageFormat.format(
+                    "Unable to operate on certificate with size larger than {0} bytes",
+                    Integer.MAX_VALUE));
+              }
+              byte[] certData = pCert.getByteArray(0, certSize);
+              try (ByteArrayInputStream bais = new ByteArrayInputStream(certData)) {
+                X509Certificate cert = (X509Certificate) cf.generateCertificate(bais);
+                consumer.accept(cert, loop);
+              } catch (IOException e) {
+                throw new UncheckedIOException(e);
+              } catch (CertificateException e) {
+                throw new RuntimeException("Encountered exception when parsing certificate data",
+                    e);
+              }
 
-                return !loop.isStopped();
-              };
-          return NotesCAPI.get().SECNABEnumerateCertificates(noteHandleByVal, proc, null, 0, null);
-        }));
+              return !loop.isStopped();
+            };
+        return NotesCAPI.get().SECNABEnumerateCertificates(noteHandleByVal, proc, null, 0, null);
+      }).orElseThrow();
 
     return this;
   }
@@ -1113,8 +1073,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
   @Override
   public void attachCertificate(X509Certificate certificate) {
     Objects.requireNonNull(certificate, "certificate cannot be null");
-    NotesErrorUtils
-        .checkResult(LockUtil.lockHandle(getAllocations().getNoteHandle(), (noteHandleByVal) -> {
+    LockUtil.lockHandle(getAllocations().getNoteHandle(), (noteHandleByVal) -> {
           try {
             byte[] certData = certificate.getEncoded();
             try (DisposableMemory mem = new DisposableMemory(certData.length)) {
@@ -1125,7 +1084,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
           } catch (CertificateEncodingException e) {
             throw new RuntimeException(e);
           }
-        }));
+        }).orElseThrow();
   }
 
   @Override
@@ -1134,19 +1093,18 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       return this;
     }
 
-    NotesErrorUtils
-        .checkResult(LockUtil.lockHandle(getAllocations().getNoteHandle(), (noteHandleByVal) -> {
-          try {
-            byte[] certData = certificate.getEncoded();
-            try (DisposableMemory mem = new DisposableMemory(certData.length)) {
-              mem.write(0, certData, 0, certData.length);
-              return NotesCAPI.get().SECNABRemoveCertificate(noteHandleByVal, mem, certData.length,
-                  0, null);
-            }
-          } catch (CertificateEncodingException e) {
-            throw new RuntimeException(e);
+    LockUtil.lockHandle(getAllocations().getNoteHandle(), (noteHandleByVal) -> {
+        try {
+          byte[] certData = certificate.getEncoded();
+          try (DisposableMemory mem = new DisposableMemory(certData.length)) {
+            mem.write(0, certData, 0, certData.length);
+            return NotesCAPI.get().SECNABRemoveCertificate(noteHandleByVal, mem, certData.length,
+                0, null);
           }
-        }));
+        } catch (CertificateEncodingException e) {
+          throw new RuntimeException(e);
+        }
+      }).orElseThrow();
 
     return this;
   }
@@ -1170,11 +1128,11 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
   private boolean hasSupportedItemObjectType(Object value) {
     if (value == null) {
       return true;
-    } else if (value instanceof String) {
+    } else if(CONCRETE_SUPPORTED_JAVA_TYPES.contains(value.getClass())) {
       return true;
     } else if (value instanceof Number) {
       return true;
-    } else if (value instanceof Calendar || value instanceof Date || value instanceof Temporal) {
+    } else if (value instanceof Calendar || value instanceof Temporal) {
       return true;
     } else if (value instanceof Iterable && !((Iterable) value).iterator().hasNext()) {
       return true;
@@ -1188,15 +1146,9 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       return true;
     } else if (value instanceof DominoUniversalNoteId) {
       return true;
-    } else if (value instanceof JNAFormula) {
-      return true;
-    } else if (value instanceof DominoViewFormat) {
-      return true;
-    } else if (value instanceof DominoCalendarFormat) {
-      return true;
-    } else if (value instanceof DominoCollationInfo) {
-      return true;
     } else if (value instanceof UserData) {
+      return true;
+    } else if (value instanceof CharSequence) {
       return true;
     }
     return false;
@@ -1214,20 +1166,17 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
         if (valArr.length == 2) {
           isAccepted = true;
         }
-      }
-      if (currObj instanceof int[]) {
+      } else if (currObj instanceof int[]) {
         int[] valArr = (int[]) currObj;
         if (valArr.length == 2) {
           isAccepted = true;
         }
-      }
-      if (currObj instanceof long[]) {
+      } else if (currObj instanceof long[]) {
         long[] valArr = (long[]) currObj;
         if (valArr.length == 2) {
           isAccepted = true;
         }
-      }
-      if (currObj instanceof float[]) {
+      } else if (currObj instanceof float[]) {
         float[] valArr = (float[]) currObj;
         if (valArr.length == 2) {
           isAccepted = true;
@@ -1269,11 +1218,13 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
   }
 
   private boolean isStringList(Iterable<?> list) {
-    if (list == null || !list.iterator().hasNext()) {
+    if (list == null) {
       return false;
     }
-    if (!StreamSupport.stream(list.spliterator(), false).allMatch(String.class::isInstance)) {
-      return false;
+    for(Object obj : list) {
+      if(!(obj instanceof String)) {
+        return false;
+      }
     }
     return true;
   }
@@ -1355,9 +1306,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       }
     }
 
-    while (hasItem(itemName)) {
-      removeItem(itemName);
-    }
+    removeItem(itemName);
 
     if (value != null) {
       return appendItemValue(itemName, flags, value, converter, allowDataTypeChanges);
@@ -1368,32 +1317,22 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
   @Override
   public Document replaceItemValuePlaceholder(String itemName) {
-    while (hasItem(itemName)) {
-      removeItem(itemName);
-    }
+    removeItem(itemName);
 
     short flagsShort = ItemFlag.PLACEHOLDER.getValue().shortValue();
     Memory itemNameMem = NotesStringUtils.toLMBCS(itemName, false);
 
-    short result = LockUtil.lockHandle(getAllocations().getNoteHandle(), (noteHandleByVal) -> {
-      return NotesCAPI.get().NSFItemAppend(noteHandleByVal, flagsShort, itemNameMem,
-          (short) (itemNameMem == null ? 0 : itemNameMem.size()),
-          ItemDataType.TYPE_INVALID_OR_UNKNOWN.getValue(),
-          null, 0);
-    });
-    NotesErrorUtils.checkResult(result);
+    LockUtil.lockHandle(getAllocations().getNoteHandle(), (noteHandleByVal) -> 
+      NotesCAPI.get().NSFItemAppend(noteHandleByVal, word(flagsShort), itemNameMem,
+          word(itemNameMem == null ? 0 : itemNameMem.size()),
+          word(ItemDataType.TYPE_INVALID_OR_UNKNOWN.getValue()),
+          null, 0)
+    ).orElseThrow();
 
     return this;
   }
 
   private List<?> toNumberOrNumberArrayList(Iterable<?> list) {
-    boolean allNumbers = StreamSupport.stream(list.spliterator(), false)
-        .allMatch(i -> i instanceof double[] || i instanceof Double);
-
-    if (allNumbers) {
-      return StreamSupport.stream(list.spliterator(), false).collect(Collectors.toList());
-    }
-
     List<Object> convertedList = new ArrayList<>();
     for (Object obj : list) {
       if (obj instanceof Number) {
@@ -1503,13 +1442,6 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
   }
 
   private List<?> toDateTimeOrDateTimeRangeList(Iterable<?> list) {
-    boolean allDateTime = StreamSupport.stream(list.spliterator(), false)
-        .allMatch(i -> i instanceof DominoDateTime[] || i instanceof DominoDateTime);
-
-    if (allDateTime) {
-      return StreamSupport.stream(list.spliterator(), false).collect(Collectors.toList());
-    }
-
     List<Object> convertedList = new ArrayList<>();
     for (Object obj : list) {
       if (obj instanceof GregorianCalendar) {
@@ -1591,7 +1523,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     return appendItemValue(itemName, flags, value, converter, true);
   }
 
-  @SuppressWarnings("deprecation")
+  @SuppressWarnings({"deprecation", "unchecked"})
   private Document appendItemValue(String itemName, Set<ItemFlag> flagsOrig,
       Object value, DocumentValueConverter valueConverter, boolean allowDataTypeChanges) {
 
@@ -1621,8 +1553,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       int valueSize = (int) (2 + (strValueMem == null ? 0 : strValueMem.size()));
 
       DHANDLE.ByReference rethItem = DHANDLE.newInstanceByReference();
-      short result = Mem.OSMemAlloc((short) 0, valueSize, rethItem);
-      NotesErrorUtils.checkResult(result);
+      Mem.OSMemAlloc((short) 0, valueSize, rethItem);
 
       return LockUtil.lockHandle(rethItem, (hItemByVal) -> {
         Pointer valuePtr = Mem.OSLockObject(hItemByVal);
@@ -1644,8 +1575,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       int valueSize = 2 + 8;
 
       DHANDLE.ByReference rethItem = DHANDLE.newInstanceByReference();
-      short result = Mem.OSMemAlloc((short) 0, valueSize, rethItem);
-      NotesErrorUtils.checkResult(result);
+      Mem.OSMemAlloc((short) 0, valueSize, rethItem);
 
       return LockUtil.lockHandle(rethItem, (hItemByVal) -> {
         Pointer valuePtr = Mem.OSLockObject(hItemByVal);
@@ -1680,8 +1610,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       int valueSize = 2 + 8;
 
       DHANDLE.ByReference rethItem = DHANDLE.newInstanceByReference();
-      short result = Mem.OSMemAlloc((short) 0, valueSize, rethItem);
-      NotesErrorUtils.checkResult(result);
+      Mem.OSMemAlloc((short) 0, valueSize, rethItem);
 
       return LockUtil.lockHandle(rethItem, (hItemByVal) -> {
         Pointer valuePtr = Mem.OSLockObject(hItemByVal);
@@ -1702,9 +1631,10 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       });
     } else if (value instanceof Iterable
         && (!((Iterable<?>) value).iterator().hasNext() || isStringList((Iterable<?>) value))) {
-      @SuppressWarnings("unchecked")
-      List<String> strList = StreamSupport.stream(((Iterable<String>) value).spliterator(), false)
-          .collect(Collectors.toList());
+      List<String> strList = new ArrayList<>();
+      for(String s : (Iterable<String>)value) {
+        strList.add(s);
+      }
 
       if (strList.size() > 65535) {
         throw new IllegalArgumentException(
@@ -1715,14 +1645,12 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
       if (!useLarge) {
         DHANDLE.ByReference rethList = DHANDLE.newInstanceByReference();
-        ShortByReference retListSize = new ShortByReference();
-        Memory retpList = new Memory(Native.POINTER_SIZE);
+        WordByReference retListSize = new WordByReference();
+        PointerByReference retpList = new PointerByReference();
 
-        short result = NotesCAPI.get().ListAllocate((short) 0,
-            (short) 0,
-            1, rethList, retpList, retListSize);
-
-        NotesErrorUtils.checkResult(result);
+        NotesCAPI.get().ListAllocate(WordImpl.ZERO,
+            WordImpl.ZERO,
+            1, rethList, retpList, retListSize).orElseThrow();
 
         return LockUtil.lockHandle(rethList, (hListByVal) -> {
           Mem.OSUnlockObject(hListByVal);
@@ -1737,10 +1665,9 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
             char textSize = currStrMem == null ? 0 : (char) currStrMem.size();
 
-            short localResult = NotesCAPI.get().ListAddEntry(hListByVal, 1, retListSize,
-                (char) (i & 0xffff), currStrMem,
-                textSize);
-            NotesErrorUtils.checkResult(localResult);
+            NotesCAPI.get().ListAddEntry(hListByVal, 1, retListSize,
+                word(i), currStrMem,
+                word(textSize)).orElseThrow();
             i++;
           }
 
@@ -1754,14 +1681,13 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
         PointerByReference retpList = null;
         IntByReference retListSize = new IntByReference();
 
-        short result = capi1201.ListAllocate2Ext((short) 0,
+        capi1201.ListAllocate2Ext(word(0),
             0,
             false,
             rethList,
             retpList,
             retListSize,
-            true);
-        NotesErrorUtils.checkResult(result);
+            true).orElseThrow();
 
         int hList = rethList.getValue();
 
@@ -1783,14 +1709,13 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
             // short textSize = (short) (currStrMem==null ? 0 : (currStrMem.size() & 0xffff));
             char textSize = currStrMem == null ? 0 : (char) currStrMem.size();
 
-            short addResult = capi1201.ListAddEntry2Ext(hList,
+            capi1201.ListAddEntry2Ext(hList,
                 false,
                 retListSize,
-                (char) i,
+                word(i),
                 currStrMem,
-                textSize,
-                true);
-            NotesErrorUtils.checkResult(addResult);
+                word(textSize),
+                true).orElseThrow();
 
             i++;
           }
@@ -1841,8 +1766,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
 
       DHANDLE.ByReference rethItem = DHANDLE.newInstanceByReference();
-      short result = Mem.OSMemAlloc((short) 0, valueSize, rethItem);
-      NotesErrorUtils.checkResult(result);
+      Mem.OSMemAlloc((short) 0, valueSize, rethItem);
 
       return LockUtil.lockHandle(rethItem, (hItemByVal) -> {
         Pointer valuePtr = Mem.OSLockObject(hItemByVal);
@@ -1925,8 +1849,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
 
       DHANDLE.ByReference rethItem = DHANDLE.newInstanceByReference();
-      short result = Mem.OSMemAlloc((short) 0, valueSize, rethItem);
-      NotesErrorUtils.checkResult(result);
+      Mem.OSMemAlloc((short) 0, valueSize, rethItem);
 
       return LockUtil.lockHandle(rethItem, (hItemByVal) -> {
         Pointer valuePtr = Mem.OSLockObject(hItemByVal);
@@ -2003,8 +1926,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
 
       DHANDLE.ByReference rethItem = DHANDLE.newInstanceByReference();
-      short result = Mem.OSMemAlloc((short) 0, valueSize, rethItem);
-      NotesErrorUtils.checkResult(result);
+      Mem.OSMemAlloc((short) 0, valueSize, rethItem);
 
       return LockUtil.lockHandle(rethItem, (hItemByVal) -> {
         Pointer valuePtr = Mem.OSLockObject(hItemByVal);
@@ -2039,8 +1961,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       int valueSize = 2 + compiledFormula.length;
 
       DHANDLE.ByReference rethItem = DHANDLE.newInstanceByReference();
-      short result = Mem.OSMemAlloc((short) 0, valueSize, rethItem);
-      NotesErrorUtils.checkResult(result);
+      Mem.OSMemAlloc((short) 0, valueSize, rethItem);
 
       return LockUtil.lockHandle(rethItem, (hItemByVal) -> {
         Pointer valuePtr = Mem.OSLockObject(hItemByVal);
@@ -2067,8 +1988,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       int valueSize = 2 + viewFormatDataArr.length;
 
       DHANDLE.ByReference rethItem = DHANDLE.newInstanceByReference();
-      short result = Mem.OSMemAlloc((short) 0, valueSize, rethItem);
-      NotesErrorUtils.checkResult(result);
+      Mem.OSMemAlloc((short) 0, valueSize, rethItem);
 
       return LockUtil.lockHandle(rethItem, (hItemByVal) -> {
         Pointer valuePtr = Mem.OSLockObject(hItemByVal);
@@ -2096,8 +2016,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       int valueSize = 2 + calendarFormatDataArr.length;
 
       DHANDLE.ByReference rethItem = DHANDLE.newInstanceByReference();
-      short result = Mem.OSMemAlloc((short) 0, valueSize, rethItem);
-      NotesErrorUtils.checkResult(result);
+      Mem.OSMemAlloc((short) 0, valueSize, rethItem);
 
       return LockUtil.lockHandle(rethItem, (hItemByVal) -> {
         Pointer valuePtr = Mem.OSLockObject(hItemByVal);
@@ -2124,8 +2043,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       int valueSize = 2 + collationDataArr.length;
 
       DHANDLE.ByReference rethItem = DHANDLE.newInstanceByReference();
-      short result = Mem.OSMemAlloc((short) 0, valueSize, rethItem);
-      NotesErrorUtils.checkResult(result);
+      Mem.OSMemAlloc((short) 0, valueSize, rethItem);
 
       return LockUtil.lockHandle(rethItem, (hItemByVal) -> {
         Pointer valuePtr = Mem.OSLockObject(hItemByVal);
@@ -2157,8 +2075,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       int valueSize = 2 + 1 + formatNameLmbcs.length + data.length;
 
       DHANDLE.ByReference rethItem = DHANDLE.newInstanceByReference();
-      short result = Mem.OSMemAlloc((short) 0, valueSize, rethItem);
-      NotesErrorUtils.checkResult(result);
+      Mem.OSMemAlloc((short) 0, valueSize, rethItem);
 
       byte[] fData = data;
       return LockUtil.lockHandle(rethItem, (hItemByVal) -> {
@@ -2234,12 +2151,11 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     retItemBlockId.write();
 
     JNADocumentAllocations allocations = getAllocations();
-    short result = LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
-      return NotesCAPI.get().NSFItemAppendByBLOCKID(noteHandleByVal, flagsShort, itemNameMem,
-          (short) (itemNameMem == null ? 0 : itemNameMem.size()), valueBlockIdByVal,
-          valueLength, retItemBlockId);
-    });
-    NotesErrorUtils.checkResult(result);
+    LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> 
+      NotesCAPI.get().NSFItemAppendByBLOCKID(noteHandleByVal, word(flagsShort), itemNameMem,
+          word(itemNameMem == null ? 0 : itemNameMem.size()), valueBlockIdByVal,
+          valueLength, retItemBlockId)
+    ).orElseThrow();
 
     return this;
   }
@@ -2268,17 +2184,16 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     retItemBlockId.write();
 
     JNADocumentAllocations allocations = getAllocations();
-    short result = LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandlyByVal) -> {
-      return NotesCAPI.get().NSFItemAppend(
+    LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandlyByVal) ->
+      NotesCAPI.get().NSFItemAppend(
           noteHandlyByVal,
-          flagsShort,
+          word(flagsShort),
           itemNameMem,
-          (short) (itemNameMem == null ? 0 : itemNameMem.size()),
-          (short) (itemType & 0xffff),
+          word(itemNameMem == null ? 0 : itemNameMem.size()),
+          word(itemType),
           ptr,
-          valueLength);
-    });
-    NotesErrorUtils.checkResult(result);
+          valueLength)
+    ).orElseThrow();
 
     return this;
   }
@@ -2331,14 +2246,13 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     Memory $fileItemName = NotesStringUtils.toLMBCS("$FILE", true); //$NON-NLS-1$
     Memory filePathOnDiskMem = NotesStringUtils.toLMBCS(filePathOnDisk, true);
     Memory uniqueFileNameInNoteMem = NotesStringUtils.toLMBCS(reallyUniqueFileName, true);
-    short compressionAsShort = (short) (compression.getValue() & 0xffff);
+    WORD compressionAsShort = word(compression.getValue());
 
-    short result = LockUtil.lockHandle(getAllocations().getNoteHandle(), (noteHandleByVal) -> {
-      return NotesCAPI.get().NSFNoteAttachFile(noteHandleByVal, $fileItemName,
-          (short) (($fileItemName.size() - 1) & 0xffff), filePathOnDiskMem, uniqueFileNameInNoteMem,
-          compressionAsShort);
-    });
-    NotesErrorUtils.checkResult(result);
+    LockUtil.lockHandle(getAllocations().getNoteHandle(), (noteHandleByVal) ->
+      NotesCAPI.get().NSFNoteAttachFile(noteHandleByVal, $fileItemName,
+          word($fileItemName.size() - 1), filePathOnDiskMem, uniqueFileNameInNoteMem,
+          compressionAsShort)
+    ).orElseThrow();
 
     String fUniqueName = reallyUniqueFileName;
     return getAttachment(reallyUniqueFileName).orElseThrow(() -> new IllegalStateException(
@@ -2400,9 +2314,8 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
           int sizeOfFileObjectWithFileName =
               (int) (2 + JNANotesConstants.fileObjectSize + reallyUniqueFileNameMem.size());
           DHANDLE.ByReference retFileObjectWithFileNameHandle = DHANDLE.newInstanceByReference();;
-          short result = Mem.OSMemAlloc((short) 0, sizeOfFileObjectWithFileName,
+          Mem.OSMemAlloc((short) 0, sizeOfFileObjectWithFileName,
               retFileObjectWithFileNameHandle);
-          NotesErrorUtils.checkResult(result);
 
           // produce FILEOBJECT data structure
           LockUtil.lockHandle(retFileObjectWithFileNameHandle,
@@ -2446,14 +2359,13 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
                 int fDealloc = 1;
                 // transfers ownership of the item value buffer to the note
-                short itemAppendResult = NotesCAPI.get().NSFItemAppendObject(noteHandleByVal,
-                    NotesConstants.ITEM_SUMMARY,
+                NotesCAPI.get().NSFItemAppendObject(noteHandleByVal,
+                    TypedConstants.ITEM_SUMMARY,
                     fileItemNameMem,
-                    (short) (fileItemNameMem.size() & 0xffff),
+                    word(fileItemNameMem.size()),
                     bhValue,
                     sizeOfFileObjectWithFileName,
-                    fDealloc);
-                NotesErrorUtils.checkResult(itemAppendResult);
+                    fDealloc).orElseThrow();
 
                 return null;
               });
@@ -2494,7 +2406,6 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     Set<DocumentClass> docClass = getDocumentClass();
 
     LockUtil.lockHandle(getAllocations().getNoteHandle(), (hNoteByVal) -> {
-      short result;
       boolean expandNote = false;
       if (docClass.contains(DocumentClass.FORM) || docClass.contains(DocumentClass.INFO) ||
           docClass.contains(DocumentClass.HELP) || docClass.contains(DocumentClass.FIELD)) {
@@ -2502,16 +2413,13 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       }
 
       if (expandNote) {
-        result = NotesCAPI.get().NSFNoteExpand(hNoteByVal);
-        NotesErrorUtils.checkResult(result);
+        NotesCAPI.get().NSFNoteExpand(hNoteByVal).orElseThrow();
       }
 
-      result = NotesCAPI.get().NSFNoteSign(hNoteByVal);
-      NotesErrorUtils.checkResult(result);
+      NotesCAPI.get().NSFNoteSign(hNoteByVal).orElseThrow();
 
       if (expandNote) {
-        result = NotesCAPI.get().NSFNoteContract(hNoteByVal);
-        NotesErrorUtils.checkResult(result);
+        NotesCAPI.get().NSFNoteContract(hNoteByVal).orElseThrow();
       }
 
       return 0;
@@ -2524,35 +2432,30 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     checkDisposed();
 
     LockUtil.lockHandle(getAllocations().getNoteHandle(), (hNoteByVal) -> {
-      short result = NotesCAPI.get().NSFNoteExpand(hNoteByVal);
-      NotesErrorUtils.checkResult(result);
+      NotesCAPI.get().NSFNoteExpand(hNoteByVal).orElseThrow();
 
-      short signResult;
       if (id == null) {
-        signResult = NotesCAPI.get().NSFNoteSignExt3(hNoteByVal, (Pointer) null, null,
-            NotesConstants.MAXWORD, (DHANDLE.ByReference) null,
+        NotesCAPI.get().NSFNoteSignExt3(hNoteByVal, (Pointer) null, null,
+            TypedConstants.MAXWORD, (DHANDLE.ByReference) null,
             signNotesIfMimePresent ? NotesConstants.SIGN_NOTES_IF_MIME_PRESENT : 0, 0,
-            (Pointer) null);
+            (Pointer) null).orElseThrow();
       } else {
-        signResult = JNADominoUtils.accessKFC(id,
+        JNADominoUtils.accessKFC(id,
             phKFC -> NotesCAPI.get().NSFNoteSignExt3(hNoteByVal, phKFC.getValue(), null,
-                NotesConstants.MAXWORD, (DHANDLE.ByReference) null,
+                TypedConstants.MAXWORD, (DHANDLE.ByReference) null,
                 signNotesIfMimePresent ? NotesConstants.SIGN_NOTES_IF_MIME_PRESENT : 0, 0,
-                (Pointer) null));
+                (Pointer) null)).orElseThrow();
       }
-      NotesErrorUtils.checkResult(signResult);
 
-      result = NotesCAPI.get().NSFNoteContract(hNoteByVal);
-      NotesErrorUtils.checkResult(result);
+      NotesCAPI.get().NSFNoteContract(hNoteByVal).orElseThrow();
 
       // verify signature
       NotesTimeDateStruct retWhenSigned = NotesTimeDateStruct.newInstance();
       try (
           DisposableMemory retSigner = new DisposableMemory(NotesConstants.MAXUSERNAME);
           DisposableMemory retCertifier = new DisposableMemory(NotesConstants.MAXUSERNAME);) {
-        result = NotesCAPI.get().NSFNoteVerifySignature(hNoteByVal, null, retWhenSigned, retSigner,
-            retCertifier);
-        NotesErrorUtils.checkResult(result);
+        NotesCAPI.get().NSFNoteVerifySignature(hNoteByVal, null, retWhenSigned, retSigner,
+            retCertifier).orElseThrow();
       }
 
       return 0;
@@ -2565,10 +2468,9 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
   public Document unsign() {
     checkDisposed();
 
-    short result = LockUtil.lockHandle(getAllocations().getNoteHandle(), (hNoteByVal) -> {
-      return NotesCAPI.get().NSFNoteUnsign(hNoteByVal);
-    });
-    NotesErrorUtils.checkResult(result);
+    LockUtil.lockHandle(getAllocations().getNoteHandle(), (hNoteByVal) ->
+      NotesCAPI.get().NSFNoteUnsign(hNoteByVal)
+    ).orElseThrow();
     return this;
   }
 
@@ -2581,24 +2483,21 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       flags = flags | currMode.getMode();
     }
 
-    short flagsShort = (short) (flags & 0xffff);
-
-    short result;
+    WORD flagsShort = word(flags);
 
     DHANDLE.ByReference rethDstNote = DHANDLE.newInstanceByReference();
 
-    result = LockUtil.lockHandle(getAllocations().getNoteHandle(), (hNoteByVal) -> {
+    LockUtil.lockHandle(getAllocations().getNoteHandle(), (hNoteByVal) -> {
       if (id != null) {
         return JNADominoUtils.accessKFC(id,
             phKFC -> NotesCAPI.get().NSFNoteCopyAndEncryptExt2(hNoteByVal, phKFC.getValue(),
                 flagsShort,
-                rethDstNote, 0, null));
+                rethDstNote, 0, null)).orElseThrow();
       } else {
         return NotesCAPI.get().NSFNoteCopyAndEncryptExt2(hNoteByVal, null, flagsShort,
-            rethDstNote, 0, null);
+            rethDstNote, 0, null).orElseThrow();
       }
     });
-    NotesErrorUtils.checkResult(result);
 
     return new JNADocument((JNADatabase) getParentDatabase(), rethDstNote);
   }
@@ -2612,13 +2511,14 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       retOid.clear();
 
       LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
-        NotesCAPI.get().NSFNoteGetInfo(handleByVal, NotesConstants._NOTE_OID, retOid);
+        NotesCAPI.get().NSFNoteGetInfo(handleByVal, TypedConstants._NOTE_OID, retOid);
 
         OriginatorID oidStruct = MemoryStructureUtil.forStructure(OriginatorID.class,
             () -> retOid.getByteBuffer(0, JNANotesConstants.oidSize));
         oidStruct.setUNID(newUNID);
 
-        NotesCAPI.get().NSFNoteSetInfo(handleByVal, NotesConstants._NOTE_OID, retOid);
+        NotesCAPI.get().NSFNoteSetInfo(handleByVal, TypedConstants._NOTE_OID, retOid);
+        this.oidStruct = null;
 
         return null;
       });
@@ -2641,28 +2541,27 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
     DHANDLE.ByReference newNoteHandle = DHANDLE.newInstanceByReference();
 
-    short result = LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
-      return NotesCAPI.get().NSFNoteCopy(noteHandleByVal, newNoteHandle);
+    LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
+      return NotesCAPI.get().NSFNoteCopy(noteHandleByVal, newNoteHandle).orElseThrow();
     });
-    NotesErrorUtils.checkResult(result);
 
     OriginatorID newOID = otherJNADb.generateOIDStruct();
 
     LockUtil.lockHandles(
         otherJNADbAllocations.getDBHandle(),
         newNoteHandle, (otherDbHandleByVal, newNoteHandleByVal) -> {
-          NotesCAPI.get().NSFNoteSetInfo(newNoteHandleByVal, NotesConstants._NOTE_ID, null);
+          NotesCAPI.get().NSFNoteSetInfo(newNoteHandleByVal, TypedConstants._NOTE_ID, (Pointer)null);
 
           try (DisposableMemory mem = new DisposableMemory(JNANotesConstants.oidSize)) {
             byte[] data = new byte[JNANotesConstants.oidSize];
             newOID.getData().get(data);
             mem.write(0, data, 0, JNANotesConstants.oidSize);
-            NotesCAPI.get().NSFNoteSetInfo(newNoteHandleByVal, NotesConstants._NOTE_OID, mem);
+            NotesCAPI.get().NSFNoteSetInfo(newNoteHandleByVal, TypedConstants._NOTE_OID, mem);
           }
 
           try(DisposableMemory targetDbHdlByReference = new DisposableMemory(8)) {
             targetDbHdlByReference.setLong(0, otherDbHandleByVal.getValue());
-            NotesCAPI.get().NSFNoteSetInfo(newNoteHandleByVal, NotesConstants._NOTE_DB,
+            NotesCAPI.get().NSFNoteSetInfo(newNoteHandleByVal, TypedConstants._NOTE_DB,
                 targetDbHdlByReference);
           }
 
@@ -2679,18 +2578,15 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     short decryptFlags = NotesConstants.DECRYPT_ATTACHMENTS_IN_PLACE;
 
     LockUtil.lockHandle(getAllocations().getNoteHandle(), (hNoteByVal) -> {
-      short decryptResult;
-
       if (id != null) {
-        decryptResult = JNADominoUtils.accessKFC(id,
+        JNADominoUtils.accessKFC(id,
             phKFC -> NotesCAPI.get().NSFNoteCipherDecrypt(hNoteByVal, phKFC.getValue(),
                 decryptFlags,
-                null, 0, null));
+                null, 0, null)).orElseThrow();
       } else {
-        decryptResult = NotesCAPI.get().NSFNoteCipherDecrypt(hNoteByVal, null, decryptFlags,
-            null, 0, null);
+        NotesCAPI.get().NSFNoteCipherDecrypt(hNoteByVal, null, decryptFlags,
+            null, 0, null).orElseThrow();
       }
-      NotesErrorUtils.checkResult(decryptResult);
       return 0;
     });
     return this;
@@ -2730,11 +2626,10 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
     allocations.closeAllRichtextWriters();
 
-    short result = LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
-      return NotesCAPI.get().NSFNoteUpdateExtended(handleByVal, updateFlagsBitmask);
+    LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
+      return NotesCAPI.get().NSFNoteUpdateExtended(handleByVal, updateFlagsBitmask).orElseThrow();
     });
 
-    NotesErrorUtils.checkResult(result);
     return this;
   }
 
@@ -2761,7 +2656,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     String profileUsername = profileNameAndUsername[1];
 
     Memory profileNameMem = NotesStringUtils.toLMBCS(profileName, false);
-    Memory profileUsernameMem = StringUtil.isEmpty(profileUsername) ? null
+    Memory profileUsernameMem = JNXStringUtil.isEmpty(profileUsername) ? null
         : NotesStringUtils.toLMBCS(profileUsername, false);
 
     JNADatabase parentDb = (JNADatabase) getParentDatabase();
@@ -2773,15 +2668,14 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
     JNADocumentAllocations docAllocations = getAllocations();
 
-    short result = LockUtil.lockHandles(
+    LockUtil.lockHandles(
         parentDbAllocations.getDBHandle(), docAllocations.getNoteHandle(),
-        (dbHandleByVal, noteHandleByVal) -> {
+        (dbHandleByVal, noteHandleByVal) ->
           // delete note and remove from profile cache
-          return NotesCAPI.get().NSFProfileDelete(dbHandleByVal,
-              profileNameMem, (short) (profileNameMem.size() & 0xffff), profileUsernameMem,
-              (short) ((profileUsernameMem == null ? 0 : profileUsernameMem.size()) & 0xffff));
-        });
-    NotesErrorUtils.checkResult(result);
+          NotesCAPI.get().NSFProfileDelete(dbHandleByVal,
+              profileNameMem, word(profileNameMem.size()), profileUsernameMem,
+              word(profileUsernameMem == null ? 0 : profileUsernameMem.size()))
+        ).orElseThrow();
 
     return true;
   }
@@ -2813,11 +2707,10 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
     allocations.closeAllRichtextWriters();
 
-    short result = LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
-      return NotesCAPI.get().NSFNoteUpdateExtended(handleByVal, updateFlagsBitmask);
+    LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
+      return NotesCAPI.get().NSFNoteUpdateExtended(handleByVal, updateFlagsBitmask).orElseThrow();
     });
 
-    NotesErrorUtils.checkResult(result);
     return this;
   }
 
@@ -2845,17 +2738,16 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     parseProfileAndUserName();
 
     Memory profileNameMem = NotesStringUtils.toLMBCS(profileName, false);
-    Memory userNameMem = StringUtil.isEmpty(profileUsername) ? null
+    Memory userNameMem = JNXStringUtil.isEmpty(profileUsername) ? null
         : NotesStringUtils.toLMBCS(profileUsername, false);
 
     JNADocumentAllocations allocations = getAllocations();
 
-    short result = LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
-      return NotesCAPI.get().NSFProfileUpdate(noteHandleByVal,
-          profileNameMem, (short) (profileNameMem.size() & 0xffff), userNameMem,
-          (short) (userNameMem == null ? 0 : (userNameMem.size() & 0xffff)));
-    });
-    NotesErrorUtils.checkResult(result);
+    LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) ->
+      NotesCAPI.get().NSFProfileUpdate(noteHandleByVal,
+          profileNameMem, word(profileNameMem.size()), userNameMem,
+          word(userNameMem == null ? 0 : userNameMem.size()))
+    ).orElseThrow();
 
     return true;
   }
@@ -2880,9 +2772,8 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
           DHANDLE.ByReference rethLockers = DHANDLE.newInstanceByReference();
           IntByReference retLength = new IntByReference();
 
-          short result = NotesCAPI.get().NSFDbNoteLock(dbHandleByVal, getNoteID(), lockFlags,
-              null, rethLockers, retLength);
-          NotesErrorUtils.checkResult(result);
+          NotesCAPI.get().NSFDbNoteLock(dbHandleByVal, getNoteID(), lockFlags,
+              null, rethLockers, retLength).orElseThrow();
 
           if (rethLockers.isNull()) {
             return Collections.emptyList();
@@ -2893,7 +2784,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
             try {
               String retLockHoldersConc =
                   NotesStringUtils.fromLMBCS(retLockersPtr, retLength.getValue());
-              if (StringUtil.isEmpty(retLockHoldersConc)) {
+              if (JNXStringUtil.isEmpty(retLockHoldersConc)) {
                 return Collections.emptyList();
               }
 
@@ -2910,32 +2801,16 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
   public Set<DocumentClass> getDocumentClass() {
     if (m_documentClass == null) {
       checkDisposed();
+      
+      JNADocumentAllocations allocations = getAllocations();
 
-      try (DisposableMemory retNoteClass = new DisposableMemory(2)) {
-        retNoteClass.clear();
-
-        JNADocumentAllocations allocations = getAllocations();
-        m_documentClass = LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
-          NotesCAPI.get().NSFNoteGetInfo(noteHandleByVal, NotesConstants._NOTE_CLASS, retNoteClass);
-          int noteClassMask = retNoteClass.getShort(0);
-
-          Set<DocumentClass> docClass = EnumSet.noneOf(DocumentClass.class);
-
-          if (noteClassMask == 0) {
-            docClass.add(DocumentClass.NONE);
-          } else {
-            for (DocumentClass currClass : DocumentClass.values()) {
-              if (currClass.getValue() != 0) {
-                if ((noteClassMask & currClass.getValue()) == currClass.getValue()) {
-                  docClass.add(currClass);
-                }
-              }
-            }
-          }
-
-          return docClass;
-        });
-      }
+      ByteBuffer retNoteClass = ThreadBuffers.BUFFER_WORD.get();
+      LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
+        NotesCAPI.get().NSFNoteGetInfo(handleByVal, TypedConstants._NOTE_CLASS, retNoteClass);
+        return null;
+      });
+      int noteClassMask = retNoteClass.getShort(0);
+      m_documentClass = DominoUtils.getDocumentClasses(noteClassMask);
     }
     return m_documentClass;
   }
@@ -2956,7 +2831,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
       ShortByReference noteClassVal = new ShortByReference();
       noteClassVal.setValue(docClassVal.shortValue());
-      NotesCAPI.get().NSFNoteSetInfo(noteHandleByVal, NotesConstants._NOTE_CLASS,
+      NotesCAPI.get().NSFNoteSetInfo(noteHandleByVal, word(NotesConstants._NOTE_CLASS),
           noteClassVal.getPointer());
       return null;
     });
@@ -2988,21 +2863,21 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
     int fLockFlags = lockFlags;
 
-    String lockHoldersConc = StringUtil.join(lockHolders, ";"); //$NON-NLS-1$
+    String lockHoldersConc = JNXStringUtil.join(lockHolders, ";"); //$NON-NLS-1$
     Memory lockHoldersMem = NotesStringUtils.toLMBCS(lockHoldersConc, true);
 
     JNADatabaseAllocations dbAllocations =
         (JNADatabaseAllocations) getParentDatabase().getAdapter(APIObjectAllocations.class);
     dbAllocations.checkDisposed();
 
-    short result = LockUtil.lockHandle(dbAllocations.getDBHandle(), (dbHandleByVal) -> {
+    STATUS result = LockUtil.lockHandle(dbAllocations.getDBHandle(), (dbHandleByVal) -> {
       DHANDLE.ByReference rethLockers = DHANDLE.newInstanceByReference();
       IntByReference retLength = new IntByReference();
 
-      short lockResult = NotesCAPI.get().NSFDbNoteLock(dbHandleByVal, getNoteID(), fLockFlags,
+      STATUS lockResult = NotesCAPI.get().NSFDbNoteLock(dbHandleByVal, getNoteID(), fLockFlags,
           lockHoldersMem, rethLockers, retLength);
 
-      if (lockResult == 1463) { // Unable to connect to Master Lock Database
+      if (lockResult.getMaskedValue() == 1463) { // Unable to connect to Master Lock Database
         if (mode == LockMode.HardOrProvisional) {
           lockResult = NotesCAPI.get().NSFDbNoteLock(dbHandleByVal, getNoteID(),
               NotesConstants.NOTE_LOCK_PROVISIONAL,
@@ -3013,10 +2888,9 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       return lockResult;
     });
 
-    if (result == INotesErrorConstants.ERR_NOTE_LOCKED) {
+    if (result.getMaskedValue() == INotesErrorConstants.ERR_NOTE_LOCKED) {
       return false;
     }
-    NotesErrorUtils.checkResult(result);
 
     return true;
   }
@@ -3044,10 +2918,10 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
         (JNADatabaseAllocations) getParentDatabase().getAdapter(APIObjectAllocations.class);
     dbAllocations.checkDisposed();
 
-    short result = LockUtil.lockHandle(dbAllocations.getDBHandle(), (dbHandleByVal) -> {
-      short lockResult = NotesCAPI.get().NSFDbNoteUnlock(dbHandleByVal, getNoteID(), fLockFlags);
+    LockUtil.lockHandle(dbAllocations.getDBHandle(), (dbHandleByVal) -> {
+      STATUS lockResult = NotesCAPI.get().NSFDbNoteUnlock(dbHandleByVal, getNoteID(), fLockFlags);
 
-      if (lockResult == 1463) { // Unable to connect to Master Lock Database
+      if (lockResult.getMaskedValue() == 1463) { // Unable to connect to Master Lock Database
         if (mode == LockMode.HardOrProvisional) {
           lockResult = NotesCAPI.get().NSFDbNoteUnlock(dbHandleByVal, getNoteID(),
               NotesConstants.NOTE_LOCK_PROVISIONAL);
@@ -3055,9 +2929,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       }
 
       return lockResult;
-    });
-
-    NotesErrorUtils.checkResult(result);
+    }).orElseThrow();
     return this;
   }
 
@@ -3069,16 +2941,17 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
   private short getFlags() {
     checkDisposed();
 
-    JNADocumentAllocations allocations = getAllocations();
-    return LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
-      try (DisposableMemory retFlags = new DisposableMemory(2)) {
-        retFlags.clear();
-
-        NotesCAPI.get().NSFNoteGetInfo(noteHandleByVal, NotesConstants._NOTE_FLAGS, retFlags);
-        short flags = retFlags.getShort(0);
-        return flags;
-      }
-    });
+    if(this.flags == null) {
+      JNADocumentAllocations allocations = getAllocations();
+  
+      ByteBuffer retFlags = ThreadBuffers.BUFFER_WORD.get();
+      LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
+        NotesCAPI.get().NSFNoteGetInfo(handleByVal, TypedConstants._NOTE_FLAGS, retFlags);
+        return null;
+      });
+      this.flags = retFlags.getShort(0);
+    }
+    return this.flags;
   }
 
   /**
@@ -3090,28 +2963,26 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     checkDisposed();
 
     JNADocumentAllocations allocations = getAllocations();
-    return LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
-      try (DisposableMemory retFlags = new DisposableMemory(2)) {
-        retFlags.clear();
 
-        NotesCAPI.get().NSFNoteGetInfo(noteHandleByVal, NotesConstants._NOTE_FLAGS2, retFlags);
-        short flags = retFlags.getShort(0);
-        return flags;
-      }
+    ByteBuffer retFlags = ThreadBuffers.BUFFER_WORD.get();
+    LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
+      NotesCAPI.get().NSFNoteGetInfo(handleByVal, TypedConstants._NOTE_FLAGS2, retFlags);
+      return null;
     });
+    return retFlags.getShort(0);
   }
 
   private void setFlags(short flags) {
     checkDisposed();
 
-    try (DisposableMemory flagsMem = new DisposableMemory(2)) {
-      flagsMem.setShort(0, flags);
+    ByteBuffer flagsMem = ThreadBuffers.BUFFER_WORD.get();
+    flagsMem.putShort(0, flags);
 
-      LockUtil.lockHandle(getAllocations().getNoteHandle(), (noteHandleByVal) -> {
-        NotesCAPI.get().NSFNoteSetInfo(noteHandleByVal, NotesConstants._NOTE_FLAGS, flagsMem);
-        return 0;
-      });
-    }
+    LockUtil.lockHandle(getAllocations().getNoteHandle(), (noteHandleByVal) -> {
+      NotesCAPI.get().NSFNoteSetInfo(noteHandleByVal, TypedConstants._NOTE_FLAGS, flagsMem);
+      return 0;
+    });
+    this.flags = flags;
   }
 
   @Override
@@ -3159,18 +3030,17 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     ByteByReference retDupItemID = new ByteByReference();
 
     int sizeOfBlockId = MemoryStructureUtil.sizeOf(BlockID.class);
-    try (
-        DisposableMemory item_name = new DisposableMemory(NotesConstants.MAXUSERNAME);
-        DisposableMemory retValueBidMem = new DisposableMemory(sizeOfBlockId);) {
-      ShortByReference retName_len = new ShortByReference();
-      ShortByReference retItem_flags = new ShortByReference();
-      ShortByReference retDataType = new ShortByReference();
+    try (DisposableMemory retValueBidMem = new DisposableMemory(sizeOfBlockId)) {
+      ByteBuffer item_name = ThreadBuffers.BUFFER_USERNAME.get();
+      WordByReference retName_len = new WordByReference();
+      WordByReference retItem_flags = new WordByReference();
+      WordByReference retDataType = new WordByReference();
       IntByReference retValueLen = new IntByReference();
 
       LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
 
         NotesCAPI.get().NSFItemQueryEx(noteHandleByVal,
-            itemBlockIdByVal, item_name, (short) (item_name.size() & 0xffff), retName_len,
+            itemBlockIdByVal, item_name, TypedConstants.MAXUSERNAME, retName_len,
             retItem_flags, retDataType, retValueBidMem, retValueLen, retSeqByte, retDupItemID);
 
         BlockID itemBlockIdForItemCreation = MemoryStructureUtil.newStructure(BlockID.class, 0);
@@ -3183,12 +3053,12 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
         if ((retItem_flags.getValue()
             & NotesConstants.ITEM_READERS) == NotesConstants.ITEM_READERS) {
           JNAItem firstItem =
-              new JNAItem(this, itemBlockIdForItemCreation, retDataType.getValue() & 0xffff,
+              new JNAItem(this, itemBlockIdForItemCreation, retDataType.getValue(),
                   retValueBid);
           readerFields.add(firstItem);
         }
 
-        short result;
+        STATUS result;
 
         // now search for more items with readers flag
         while (true) {
@@ -3197,10 +3067,10 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
           BlockID retItemBlockId;
           try (DisposableMemory retItemBlockIdMem = new DisposableMemory(sizeOfBlockId)) {
             result = NotesCAPI.get().NSFItemInfoNext(noteHandleByVal, itemBlockIdByVal,
-                null, (short) 0, retItemBlockIdMem, retDataType,
+                null, word(0), retItemBlockIdMem, retDataType,
                 retValueBidMem, retNextValueLen);
 
-            if (result == INotesErrorConstants.ERR_ITEM_NOT_FOUND) {
+            if (result.getMaskedValue() == INotesErrorConstants.ERR_ITEM_NOT_FOUND) {
               return readerFields;
             }
 
@@ -3211,12 +3081,12 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
           retValueBid = MemoryStructureUtil.forStructure(BlockID.class,
               retValueBidMem.getByteBuffer(0, sizeOfBlockId));
 
-          NotesErrorUtils.checkResult(result);
+          result.orElseThrow();
 
           BlockID valueBlockIdClone =
               MemoryStructureUtil.forStructure(BlockID.class, retValueBid.getData());
 
-          short dataType = retDataType.getValue();
+          short dataType = (short)retDataType.getValue();
 
           JNAItem newItem = new JNAItem(this, retItemBlockId, dataType, valueBlockIdClone);
           if (newItem.isReaders()) {
@@ -3239,15 +3109,12 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
     JNADocumentAllocations allocations = getAllocations();
 
-    try (DisposableMemory retResponseCount = new DisposableMemory(4)) {
-      retResponseCount.clear();
-
-      return LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
-        NotesCAPI.get().NSFNoteGetInfo(handleByVal, NotesConstants._NOTE_RESPONSE_COUNT,
-            retResponseCount);
-        return retResponseCount.getInt(0);
-      });
-    }
+    ByteBuffer retNoteId = ThreadBuffers.BUFFER_DWORD.get();
+    LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
+      NotesCAPI.get().NSFNoteGetInfo(handleByVal, TypedConstants._NOTE_RESPONSE_COUNT, retNoteId);
+      return null;
+    });
+    return retNoteId.getInt(0);
   }
 
   @Override
@@ -3257,10 +3124,9 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     JNADocumentAllocations allocations = getAllocations();
 
     DHANDLE dhandle = LockUtil.lockHandle(allocations.getNoteHandle(), (handleByVal) -> {
-      try(DisposableMemory ret = new DisposableMemory(8)) {
-        NotesCAPI.get().NSFNoteGetInfo(handleByVal, NotesConstants._NOTE_RESPONSES, ret);
-        return DHANDLE.newInstanceByValue(ret.getLong(0));
-      }
+      ByteBuffer ret = ThreadBuffers.BUFFER_DHANDLE.get();
+      NotesCAPI.get().NSFNoteGetInfo(handleByVal, TypedConstants._NOTE_RESPONSES, ret);
+      return DHANDLE.newInstanceByValue(ret.getLong(0));
     });
 
     if (dhandle.isNull()) {
@@ -3308,13 +3174,13 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     Memory itemNameMem = NotesStringUtils.toLMBCS(itemName, false);
 
     JNADocumentAllocations allocations = getAllocations();
-    short result = LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
-      short name_len = itemNameMem == null ? 0 : (short) (itemNameMem.size() & 0xffff);
+    STATUS result = LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
+      WORD name_len = word(itemNameMem == null ? 0 : itemNameMem.size());
       return NotesCAPI.get().NSFItemInfo(noteHandleByVal, itemNameMem, name_len,
           null, null, null, null);
 
     });
-    return result == 0;
+    return !result.isError();
   }
 
   @Override
@@ -3360,15 +3226,12 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
         DisposableMemory retCertifier = new DisposableMemory(NotesConstants.MAXUSERNAME);) {
       JNADocumentAllocations allocations = getAllocations();
       LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
-        short result = NotesCAPI.get().NSFNoteExpand(noteHandleByVal);
-        NotesErrorUtils.checkResult(result);
+        NotesCAPI.get().NSFNoteExpand(noteHandleByVal).orElseThrow();
 
-        result = NotesCAPI.get().NSFNoteVerifySignature(noteHandleByVal, null, retWhenSigned,
-            retSigner, retCertifier);
-        NotesErrorUtils.checkResult(result);
+         NotesCAPI.get().NSFNoteVerifySignature(noteHandleByVal, null, retWhenSigned,
+            retSigner, retCertifier).orElseThrow();
 
-        result = NotesCAPI.get().NSFNoteContract(noteHandleByVal);
-        NotesErrorUtils.checkResult(result);
+        NotesCAPI.get().NSFNoteContract(noteHandleByVal).orElseThrow();
 
         return 0;
       });
@@ -3431,16 +3294,12 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     Memory itemNameMem = NotesStringUtils.toLMBCS(itemName, false);
 
     JNADocumentAllocations allocations = getAllocations();
-    short result = LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) -> {
+    LockUtil.lockHandle(allocations.getNoteHandle(), (noteHandleByVal) ->
       // removes all items with this name (not just the first):
-      return NotesCAPI.get().NSFItemDelete(noteHandleByVal, itemNameMem,
-          (short) (itemNameMem.size() & 0xffff));
+      NotesCAPI.get().NSFItemDelete(noteHandleByVal, itemNameMem,
+          (short) (itemNameMem.size() & 0xffff))
 
-    });
-    if (result == INotesErrorConstants.ERR_ITEM_NOT_FOUND) {
-      return this;
-    }
-    NotesErrorUtils.checkResult(result);
+    ).throwIfNot(INotesErrorConstants.ERR_ITEM_NOT_FOUND);
     return this;
   }
 
@@ -3467,7 +3326,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
   private String[] parseProfileAndUserName() {
     String name = get("$name", String.class, ""); // $profile_015calendarprofile_<username> //$NON-NLS-1$ //$NON-NLS-2$
-    if (StringUtil.isEmpty(name) || !name.startsWith("$profile_")) { //$NON-NLS-1$
+    if (JNXStringUtil.isEmpty(name) || !name.startsWith("$profile_")) { //$NON-NLS-1$
       return null;
     }
 
@@ -3535,7 +3394,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
   @Override
   public String getPrimaryKeyCategory() {
     String name = get("$name", String.class, ""); //$NON-NLS-1$ //$NON-NLS-2$
-    if (!StringUtil.isEmpty(name)) {
+    if (!JNXStringUtil.isEmpty(name)) {
       String[] parsedParts = JNADatabase.parseApplicationNamedNoteName(name);
       if (parsedParts != null) {
         return parsedParts[0];
@@ -3553,7 +3412,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
   @Override
   public String getPrimaryKeyObjectId() {
     String name = get("$name", String.class, ""); //$NON-NLS-1$ //$NON-NLS-2$
-    if (!StringUtil.isEmpty(name)) {
+    if (!JNXStringUtil.isEmpty(name)) {
       String[] parsedParts = JNADatabase.parseApplicationNamedNoteName(name);
       if (parsedParts != null) {
         return parsedParts[1];
@@ -3652,8 +3511,8 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
     return LockUtil.lockHandle(getAllocations().getNoteHandle(), (hNoteByVal) -> {
       DHANDLE.ByReference rethDstNote = DHANDLE.newInstanceByReference();
-      short result = NotesCAPI.get().NSFNoteCreateClone(hNoteByVal, rethDstNote);
-      NotesErrorUtils.checkResult(result);
+      NotesCAPI.get().NSFNoteCreateClone(hNoteByVal, rethDstNote)
+        .orElseThrow();
 
       return new JNADocument((JNADatabase) getParentDatabase(), rethDstNote);
     });
@@ -3826,17 +3685,17 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       }
 
       PointerByReference ppName = new PointerByReference();
-      ShortByReference pNameLen = new ShortByReference();
+      WordByReference pNameLen = new WordByReference();
       PointerByReference ppAlias = new PointerByReference();
-      ShortByReference pAliasLen = new ShortByReference();
+      WordByReference pAliasLen = new WordByReference();
 
       NotesCAPI.get().DesignGetNameAndAlias(subformnameMem,
           ppName, pNameLen, ppAlias, pAliasLen);
 
       Pointer subformaliasMem;
-      short subformaliasLen;
+      int subformaliasLen;
 
-      if (Short.toUnsignedInt(pAliasLen.getValue()) > 0) {
+      if (pAliasLen.getValue() > 0) {
         subformaliasMem = ppAlias.getValue();
         subformaliasLen = pAliasLen.getValue();
       } else {
@@ -3844,7 +3703,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
         subformaliasLen = pNameLen.getValue();
       }
       String subformalias =
-          NotesStringUtils.fromLMBCS(subformaliasMem, Short.toUnsignedInt(subformaliasLen));
+          NotesStringUtils.fromLMBCS(subformaliasMem, subformaliasLen);
 
       Memory designPatternMem =
           NotesStringUtils.toLMBCS(NotesConstants.DFLAGPAT_SUBFORM_ALL_VERSIONS, true);
@@ -3852,16 +3711,16 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       IntByReference fnid = new IntByReference();
 
       short lkSubformResult = LockUtil.lockHandle(parentDbAllocations.getDBHandle(), (hDbByVal) -> {
-        return NotesCAPI.get().DesignLookupNameFE(hDbByVal, NotesConstants.NOTE_CLASS_FORM,
-            designPatternMem, subformaliasMem, subformaliasLen, NotesConstants.DGN_ONLYSHARED,
+        return NotesCAPI.get().DesignLookupNameFE(hDbByVal, TypedConstants.NOTE_CLASS_FORM,
+            designPatternMem, subformaliasMem, word(subformaliasLen), NotesConstants.DGN_ONLYSHARED,
             fnid, null, null, null);
       });
 
       if (lkSubformResult != 0) {
         /* Try private. */
         lkSubformResult = LockUtil.lockHandle(parentDbAllocations.getDBHandle(), (hDbByVal) -> {
-          return NotesCAPI.get().DesignLookupNameFE(hDbByVal, NotesConstants.NOTE_CLASS_FORM,
-              designPatternMem, subformaliasMem, subformaliasLen, NotesConstants.DGN_ONLYPRIVATE,
+          return NotesCAPI.get().DesignLookupNameFE(hDbByVal, TypedConstants.NOTE_CLASS_FORM,
+              designPatternMem, subformaliasMem, word(subformaliasLen), NotesConstants.DGN_ONLYPRIVATE,
               fnid, null, null, null);
         });
       }
@@ -3878,7 +3737,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
               subformname);
         }
       } catch (DominoException e) {
-        throw new DominoException(e.getId(), format("Error opening subform {0}", subformalias), e);
+        throw new DominoException(StatusImpl.of((short)e.getId()), format("Error opening subform {0}", subformalias), e);
       }
     }
   }
@@ -3984,14 +3843,12 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
         (JNADocumentAllocations) tmpDoc.getAdapter(APIObjectAllocations.class);
 
     // now copy all items to the new note
-    short copyItemsResult = LockUtil.lockHandles(
+    LockUtil.lockHandles(
         docAllocations.getNoteHandle(), tmpDocAllocations.getNoteHandle(),
-        (hNoteByVal, hTmpNoteByVal) -> {
-
-          return NotesCAPI.get().NSFNoteReplaceItems(hNoteByVal, hTmpNoteByVal,
-              null, true);
-        });
-    NotesErrorUtils.checkResult(copyItemsResult);
+        (hNoteByVal, hTmpNoteByVal) ->
+          NotesCAPI.get().NSFNoteReplaceItems(hNoteByVal, hTmpNoteByVal,
+              null, true)
+        ).orElseThrow();
 
     // did caller provide a recipients list?
     if (recipients != null) {
@@ -4019,7 +3876,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     if (!tmpDoc.hasItem(NotesConstants.MAIL_SENDTO_ITEM)
         && !tmpDoc.hasItem(NotesConstants.MAIL_COPYTO_ITEM) &&
         !tmpDoc.hasItem(NotesConstants.MAIL_BLINDCOPYTO_ITEM)) {
-      throw new DominoException(0, "Missing mail recipient items");
+      throw new DominoException(StatusImpl.NOERROR, "Missing mail recipient items");
     }
 
     /*
@@ -4036,11 +3893,9 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
     if (attachform) {
       // Remove old stored form items before adding items from another form
-      short removeStoredFormResult =
-          LockUtil.lockHandle(tmpDocAllocations.getNoteHandle(), (hTmpNoteByVal) -> {
-            return NotesCAPI.get().StoredFormRemoveItems(hTmpNoteByVal, 0);
-          });
-      NotesErrorUtils.checkResult(removeStoredFormResult);
+      LockUtil.lockHandle(tmpDocAllocations.getNoteHandle(), (hTmpNoteByVal) ->
+          NotesCAPI.get().StoredFormRemoveItems(hTmpNoteByVal, 0)
+        ).orElseThrow();
 
       Item itmForm = tmpDoc.getFirstItem(NotesConstants.FIELD_FORM).orElse(null);
       Item itmBody = tmpDoc.getFirstItem(NotesConstants.ITEM_NAME_TEMPLATE).orElse(null);
@@ -4058,12 +3913,12 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
          */
         itmForm.remove();
 
-        if (!StringUtil.isEmpty(formnameStr)) {
+        if (!JNXStringUtil.isEmpty(formnameStr)) {
           Memory formnameStrMem = NotesStringUtils.toLMBCS(formnameStr, true);
           PointerByReference pName = new PointerByReference();
-          ShortByReference wNameLen = new ShortByReference();
+          WordByReference wNameLen = new WordByReference();
           PointerByReference pAlias = new PointerByReference();
-          ShortByReference wAliasLen = new ShortByReference();
+          WordByReference wAliasLen = new WordByReference();
 
           NotesCAPI.get().DesignGetNameAndAlias(formnameStrMem, pName, wNameLen, pAlias, wAliasLen);
 
@@ -4087,8 +3942,8 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
           lkFormResult = LockUtil.lockHandle(dbAllocations.getDBHandle(), (hDbByVal) -> {
             return NotesCAPI.get().DesignLookupNameFE(hDbByVal,
-                NotesConstants.NOTE_CLASS_FORM, szFlagsPatternMem,
-                szBuffer, wAliasLen.getValue() > 0 ? wAliasLen.getValue() : wNameLen.getValue(),
+                TypedConstants.NOTE_CLASS_FORM, szFlagsPatternMem,
+                szBuffer, word(wAliasLen.getValue() > 0 ? wAliasLen.getValue() : wNameLen.getValue()),
                 NotesConstants.DGN_ONLYSHARED, retFormNoteId, (IntByReference) null,
                 (NotesCallbacks.DESIGN_COLL_OPENCLOSE_PROC) null, null);
           });
@@ -4097,8 +3952,8 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
             /* Try private. */
             lkFormResult = LockUtil.lockHandle(dbAllocations.getDBHandle(), (hDbByVal) -> {
               return NotesCAPI.get().DesignLookupNameFE(hDbByVal,
-                  NotesConstants.NOTE_CLASS_FORM, szFlagsPatternMem,
-                  szBuffer, wAliasLen.getValue() > 0 ? wAliasLen.getValue() : wNameLen.getValue(),
+                  TypedConstants.NOTE_CLASS_FORM, szFlagsPatternMem,
+                  szBuffer, word(wAliasLen.getValue() > 0 ? wAliasLen.getValue() : wNameLen.getValue()),
                   NotesConstants.DGN_ONLYPRIVATE, retFormNoteId, (IntByReference) null,
                   (NotesCallbacks.DESIGN_COLL_OPENCLOSE_PROC) null, null);
             });
@@ -4133,16 +3988,15 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
               JNADocumentAllocations formDocAllocations =
                   (JNADocumentAllocations) formNote.getAdapter(APIObjectAllocations.class);
 
-              short addStoredFormResult = LockUtil.lockHandles(
+              LockUtil.lockHandles(
                   dbAllocations.getDBHandle(),
                   formDocAllocations.getNoteHandle(),
                   tmpDocAllocations.getNoteHandle(),
-                  (hDbByVal, hFormNoteByVal, hTmpNoteByVal) -> {
-                    return NotesCAPI.get().StoredFormAddItems(hDbByVal,
+                  (hDbByVal, hFormNoteByVal, hTmpNoteByVal) ->
+                    NotesCAPI.get().StoredFormAddItems(hDbByVal,
                         hFormNoteByVal,
-                        hTmpNoteByVal, true, 0);
-                  });
-              NotesErrorUtils.checkResult(addStoredFormResult);
+                        hTmpNoteByVal, true, 0)
+                  ).orElseThrow();
 
               formNote.dispose();
             }
@@ -4192,7 +4046,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
                                                                                             // the
                                                                                             // client
       String effUserName = parentClient.getEffectiveUserName();
-      if (!StringUtil.isEmpty(effUserName)) {
+      if (!JNXStringUtil.isEmpty(effUserName)) {
         effUserName = NotesNamingUtils.toCanonicalName(effUserName);
 
         tmpDoc.replaceItemValue(NotesConstants.MAIL_FROM_ITEM, effUserName);
@@ -4200,25 +4054,21 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     }
 
     // Contract before sending to be editor-compatible
-    short contractResult =
-        LockUtil.lockHandle(tmpDocAllocations.getNoteHandle(), (hTmpNoteByVal) -> {
-          return NotesCAPI.get().NSFNoteContract(hTmpNoteByVal);
-        });
-    NotesErrorUtils.checkResult(contractResult);
+    LockUtil.lockHandle(tmpDocAllocations.getNoteHandle(),
+        (hTmpNoteByVal) -> NotesCAPI.get().NSFNoteContract(hTmpNoteByVal)
+    ).orElseThrow();
 
     /* spr bban3kzhk9 -- allow sendto AND/OR copyto AND/OR blindcopyto */
     /*
      * snis6z2taf et al. -- reinstate ability to MIME encrypt,
      * by flagging any MIME body for the mailer
      */
-    short fFlags = flags;
-    short fwMailNoteFlags = wMailNoteFlags;
-    short mailNoteResult =
-        LockUtil.lockHandle(tmpDocAllocations.getNoteHandle(), (hTmpNoteByVal) -> {
-          return NotesCAPI.get().MailNoteJitEx2(null, hTmpNoteByVal, fFlags, null,
-              NotesConstants.MAIL_NO_JIT, fwMailNoteFlags, null, null);
-        });
-    NotesErrorUtils.checkResult(mailNoteResult);
+    WORD fFlags = word(flags);
+    WORD fwMailNoteFlags = word(wMailNoteFlags);
+    LockUtil.lockHandle(tmpDocAllocations.getNoteHandle(), (hTmpNoteByVal) ->
+      NotesCAPI.get().MailNoteJitEx2(null, hTmpNoteByVal, fFlags, null,
+          word(NotesConstants.MAIL_NO_JIT), fwMailNoteFlags, null, null)
+    ).orElseThrow();
 
     /*
      * must replace certain critical item(s) on original note with their new after
@@ -4249,11 +4099,10 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
       }
 
       DisposableMemory messageId = new DisposableMemory(NotesConstants.MAXPATH + 1);
-      short setMsgIdResult = LockUtil.lockHandle(docAllocations.getNoteHandle(), (hNoteByVal) -> {
-        return NotesCAPI.get().MailSetSMTPMessageID(hNoteByVal, null, messageId,
-            (short) (NotesConstants.MAXPATH & 0xffff));
-      });
-      NotesErrorUtils.checkResult(setMsgIdResult);
+      LockUtil.lockHandle(docAllocations.getNoteHandle(), (hNoteByVal) ->
+        NotesCAPI.get().MailSetSMTPMessageID(hNoteByVal, null, messageId,
+            TypedConstants.MAXPATH)
+      ).orElseThrow();
 
       String messageIdStr = NotesStringUtils.fromLMBCS(messageId, -1);
       replaceItemValue(NotesConstants.MAIL_ID_ITEM, messageIdStr);
@@ -4319,12 +4168,11 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
               : action.getShortVal();
         };
 
-    short result = LockUtil.lockHandles(getAllocations().getNoteHandle(), hFormNote,
-        (hNoteByVal, hFormNoteByVal) -> {
-          return NotesCAPI.get().NSFNoteComputeWithForm(hNoteByVal, hFormNoteByVal, dwFlags,
-              errorProc, null);
-        });
-    NotesErrorUtils.checkResult(result);
+    LockUtil.lockHandles(getAllocations().getNoteHandle(), hFormNote,
+        (hNoteByVal, hFormNoteByVal) ->
+          NotesCAPI.get().NSFNoteComputeWithForm(hNoteByVal, hFormNoteByVal, dwFlags,
+              errorProc, null)
+        ).orElseThrow();
 
     return this;
   }
@@ -4383,12 +4231,11 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
 
   @Override
   public void convertRFC822Items() {
-    short result = LockUtil.lockHandle(getAllocations().getNoteHandle(), (hNoteByVal) -> {
-      boolean isCanonical =
-          (getFlags() & NotesConstants.NOTE_FLAG_CANONICAL) == NotesConstants.NOTE_FLAG_CANONICAL;
-      return NotesCAPI.get().MIMEConvertRFC822TextItems(hNoteByVal, isCanonical);
-    });
-    NotesErrorUtils.checkResult(result);
+    boolean isCanonical =
+        (getFlags() & NotesConstants.NOTE_FLAG_CANONICAL) == NotesConstants.NOTE_FLAG_CANONICAL;
+    LockUtil.lockHandle(getAllocations().getNoteHandle(), (hNoteByVal) ->
+      NotesCAPI.get().MIMEConvertRFC822TextItems(hNoteByVal, isCanonical)
+    ).orElseThrow();
   }
 
   @Override
@@ -4450,7 +4297,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     parentDbAllocations.checkDisposed();
 
     final LotusScriptCompilationException[] ex = new LotusScriptCompilationException[1];
-    short result = LockUtil.lockHandles(parentDbAllocations.getDBHandle(),
+    STATUS result = LockUtil.lockHandles(parentDbAllocations.getDBHandle(),
         getAllocations().getNoteHandle(), (hDb, hNote) -> {
           NotesCallbacks.LSCOMPILEERRPROC callback = (pInfo, pCtx) -> {
             int version = Short.toUnsignedInt(pInfo.Version);
@@ -4473,7 +4320,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     if (ex[0] != null) {
       throw ex[0];
     }
-    NotesErrorUtils.checkResult(result);
+    result.orElseThrow();
 
     return this;
   }
@@ -4492,21 +4339,14 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
   public String getAsText(String itemName, char separator) {
     checkDisposed();
 
-    try (DisposableMemory returnBuf = new DisposableMemory(60 * 1024)) {
-      short txtLengthAsShort =
-          LockUtil.lockHandle(getAllocations().getNoteHandle(), (hNoteByVal) -> {
-            Memory itemNameLmbcs = NotesStringUtils.toLMBCS(itemName, true);
-            return NotesCAPI.get().NSFItemConvertToText(hNoteByVal, itemNameLmbcs, returnBuf,
-                (short) (60 * 1024), separator);
-          });
-      int txtLength = txtLengthAsShort & 0xffff;
-      if (txtLength == 0) {
-        return ""; //$NON-NLS-1$
-      } else {
-        return NotesStringUtils.fromLMBCS(returnBuf, txtLength);
-      }
-
-    }
+    ByteBuffer returnBuf = ThreadBuffers.BUFFER_SIXTY_DB.get();
+    Memory itemNameLmbcs = NotesStringUtils.toLMBCS(itemName, true);
+    int txtLength =
+        LockUtil.lockHandle(getAllocations().getNoteHandle(), (hNoteByVal) ->
+          NotesCAPI.get().NSFItemConvertToText(hNoteByVal, itemNameLmbcs, returnBuf,
+              TypedConstants.SIXTY_KB, separator)
+        ).getValue();
+    return NotesStringUtils.fromLMBCS(returnBuf, txtLength);
   }
 
   @Override
@@ -4541,7 +4381,7 @@ public class JNADocument extends BaseJNAAPIObject<JNADocumentAllocations>
     if (valueMem.size() > 0xffff) {
       throw new IllegalArgumentException("Value exceeds max size of 65535 bytes");
     }
-    short valueLen = (short) (valueMem.size() & 0xffff);
+    WORD valueLen = word(valueMem.size());
 
     short result = LockUtil.lockHandle(getAllocations().getNoteHandle(), (hNoteByVal) -> {
 

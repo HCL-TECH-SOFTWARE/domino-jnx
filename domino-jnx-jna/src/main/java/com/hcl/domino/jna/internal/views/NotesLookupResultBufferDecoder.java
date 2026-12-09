@@ -27,12 +27,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
-
 import com.hcl.domino.DominoException;
 import com.hcl.domino.commons.data.AbstractTypedAccess;
-import com.hcl.domino.commons.data.DefaultDominoDateRange;
-import com.hcl.domino.commons.util.NotesDateTimeUtils;
-import com.hcl.domino.commons.util.NotesErrorUtils;
 import com.hcl.domino.commons.views.IItemTableData;
 import com.hcl.domino.commons.views.IItemValueTableData;
 import com.hcl.domino.commons.views.NotesCollectionStats;
@@ -44,6 +40,7 @@ import com.hcl.domino.data.DominoCollection;
 import com.hcl.domino.data.DominoDateTime;
 import com.hcl.domino.data.ItemDataTypeConstants;
 import com.hcl.domino.data.TypedAccess;
+import com.hcl.domino.data.types.WORD;
 import com.hcl.domino.jna.data.JNACollectionEntry;
 import com.hcl.domino.jna.data.JNADocument;
 import com.hcl.domino.jna.data.JNADominoCollection;
@@ -51,13 +48,8 @@ import com.hcl.domino.jna.data.JNADominoDateTime;
 import com.hcl.domino.jna.internal.ItemDecoder;
 import com.hcl.domino.jna.internal.JNANotesConstants;
 import com.hcl.domino.jna.internal.LMBCSString;
-import com.hcl.domino.jna.internal.Mem;
 import com.hcl.domino.jna.internal.NotesStringUtils;
-import com.hcl.domino.jna.internal.gc.handles.DHANDLE;
-import com.hcl.domino.jna.internal.gc.handles.LockUtil;
 import com.hcl.domino.jna.internal.search.ItemTableDataDocAdapter;
-import com.hcl.domino.jna.internal.structs.NotesItemTableLargeStruct;
-import com.hcl.domino.jna.internal.structs.NotesItemTableStruct;
 import com.sun.jna.Pointer;
 
 /**
@@ -67,44 +59,6 @@ import com.sun.jna.Pointer;
  * @author Karsten Lehmann
  */
 public class NotesLookupResultBufferDecoder {
-	
-	/**
-	 * Decodes the buffer
-	 * 
-	 * @param parentCollection parent collection
-	 * @param bufferHandle buffer handle
-	 * @param numEntriesSkipped entries skipped during collection scan
-	 * @param numEntriesReturned entries read during collection scan
-	 * @param returnMask bitmask used to fill the buffer with data
-	 * @param signalFlags signal flags returned by NIFReadEntries, e.g. whether we have more data to read
-	 * @param pos position to add to NotesViewLookupResultData object in case view data is read via {@link JNADominoCollection#findByKeyExtended2(Set, Set, Object...)}
-	 * @param indexModifiedSequenceNo index modified sequence no
-	 * @param retDiffTime only set in {@link JNADominoCollection#readEntriesExt(com.hcl.domino.jna.data.JNADominoCollectionPosition, com.hcl.domino.data.Navigate, boolean, int, com.hcl.domino.data.Navigate, int, Set, DominoDateTime, com.hcl.domino.jna.data.JNAIDTable, Integer)}
-	 * @param convertStringsLazily true to delay string conversion until the first use
-	 * @param convertDominoDateTimeToCalendar true to convert {@link JNADominoDateTime} values to {@link Calendar}
-	 * @param singleColumnLookupName for single column lookups, programmatic name of lookup column
-	 * @return collection data
-	 */
-	public static NotesViewLookupResultData decodeCollectionLookupResultBuffer(JNADominoCollection parentCollection,
-			DHANDLE bufferHandle, int numEntriesSkipped, int numEntriesReturned,
-			Set<ReadMask> returnMask, short signalFlags, String pos, int indexModifiedSequenceNo, DominoDateTime retDiffTime,
-			boolean convertStringsLazily, boolean convertDominoDateTimeToCalendar, String singleColumnLookupName) {
-		
-		return LockUtil.lockHandle(bufferHandle, (handleByVal) -> {
-			Pointer bufferPtr = Mem.OSLockObject(handleByVal);
-			try {
-				return decodeCollectionLookupResultBuffer(parentCollection, bufferPtr, numEntriesSkipped,
-						numEntriesReturned, returnMask, signalFlags, pos, indexModifiedSequenceNo, retDiffTime,
-						convertStringsLazily, convertDominoDateTimeToCalendar, singleColumnLookupName);
-			}
-			finally {
-				Mem.OSUnlockObject(handleByVal);
-				short result = Mem.OSMemFree(handleByVal);
-				NotesErrorUtils.checkResult(result);
-			}
-		});
-	}
-	
 	/**
 	 * Decodes the buffer
 	 * 
@@ -118,14 +72,13 @@ public class NotesLookupResultBufferDecoder {
 	 * @param indexModifiedSequenceNo index modified sequence no
 	 * @param retDiffTime only set in {@link JNADominoCollection#readEntriesExt(com.hcl.domino.jna.data.JNADominoCollectionPosition, com.hcl.domino.data.Navigate, boolean, int, com.hcl.domino.data.Navigate, int, Set, DominoDateTime, com.hcl.domino.jna.data.JNAIDTable, Integer)}
 	 * @param convertStringsLazily true to delay string conversion until the first use
-	 * @param convertDominoDateTimeToCalendar true to convert {@link JNADominoDateTime} values to {@link Calendar}
 	 * @param singleColumnLookupName for single column lookups, programmatic name of lookup column
 	 * @return collection data
 	 */
 	public static NotesViewLookupResultData decodeCollectionLookupResultBuffer(JNADominoCollection parentCollection,
 			Pointer bufferPtr, int numEntriesSkipped, int numEntriesReturned,
-			Set<ReadMask> returnMask, short signalFlags, String pos, int indexModifiedSequenceNo, DominoDateTime retDiffTime,
-			boolean convertStringsLazily, boolean convertDominoDateTimeToCalendar, String singleColumnLookupName) {
+			Set<ReadMask> returnMask, WORD signalFlags, String pos, int indexModifiedSequenceNo, DominoDateTime retDiffTime,
+			boolean convertStringsLazily, String singleColumnLookupName) {
 
 		int bufferPos = 0;
 		
@@ -134,105 +87,121 @@ public class NotesLookupResultBufferDecoder {
 
 		if (returnMask.contains(ReadMask.COLLECTIONSTATS)) {
 		  // COLLECTIONSTATIS is DWORD[2]
-		  int[] tmpStats = bufferPtr.getIntArray(0, 2);
+		  int[] tmpStats = new int[2];
+		  tmpStats[0] = bufferPtr.getInt(0);
+		  tmpStats[1] = bufferPtr.getInt(1);
 			
 			collectionStats = new NotesCollectionStats(tmpStats[0], tmpStats[1]);
 					
 			bufferPos += 8;
 		}
 
-		List<JNACollectionEntry> viewEntries = new ArrayList<>();
+		JNACollectionEntry[] viewEntries = new JNACollectionEntry[numEntriesReturned];
 		
 		final boolean decodeAllValues = true;
 
+        //special optimized case for reading only note ids
 		if (returnMask.size()==1 && returnMask.contains(ReadMask.NOTEID)) {
-			//special optimized case for reading only note ids
-			int[] noteIds = new int[numEntriesReturned];
-			bufferPtr.read(0, noteIds, 0, numEntriesReturned);
+			int[] noteIds = bufferPtr.getIntArray(bufferPos, numEntriesReturned);
 			
 			for (int i=0; i<noteIds.length; i++) {
 				JNACollectionEntry newData = new JNACollectionEntry(parentCollection);
-				viewEntries.add(newData);
+				viewEntries[i] = newData;
 				newData.setNoteID(noteIds[i]);
 			}
 			
 		}
 		else {
+		  boolean readNoteId = returnMask.contains(ReadMask.NOTEID);
+		  boolean readNoteUnid = returnMask.contains(ReadMask.NOTEUNID);
+		  boolean readNoteClass = returnMask.contains(ReadMask.NOTECLASS);
+		  boolean readSiblings = returnMask.contains(ReadMask.INDEXSIBLINGS);
+		  boolean readChildren = returnMask.contains(ReadMask.INDEXCHILDREN);
+		  boolean readDescendants = returnMask.contains(ReadMask.INDEXDESCENDANTS);
+		  boolean readAnyUnread = returnMask.contains(ReadMask.INDEXANYUNREAD);
+		  boolean readLevels = returnMask.contains(ReadMask.INDENTLEVELS);
+		  boolean readScore = returnMask.contains(ReadMask.SCORE);
+		  boolean readUnread = returnMask.contains(ReadMask.INDEXUNREAD);
+		  boolean readPosition = returnMask.contains(ReadMask.INDEXPOSITION);
+		  boolean readSummaryValues = returnMask.contains(ReadMask.SUMMARYVALUES);
+		  boolean readSummary = returnMask.contains(ReadMask.SUMMARY);
+		  
 			for (int i=0; i<numEntriesReturned; i++) {
 				JNACollectionEntry newData = new JNACollectionEntry(parentCollection);
-				viewEntries.add(newData);
+				viewEntries[i] = newData;
 
-				if (returnMask.contains(ReadMask.NOTEID)) {
+				if (readNoteId) {
 					int entryNoteId = bufferPtr.getInt(bufferPos);
 					newData.setNoteID(entryNoteId);
 
 					bufferPos+=4;
 				}
 
-				if (returnMask.contains(ReadMask.NOTEUNID)) {
-					long[] unidLongs = bufferPtr.getLongArray(bufferPos, 2);
+				if (readNoteUnid) {
+				  long[] unidLongs = new long[2];
+				  unidLongs[0] = bufferPtr.getLong(bufferPos);
+				  unidLongs[1] = bufferPtr.getLong(bufferPos+8);
 					newData.setUNID(unidLongs);
 
 					bufferPos+=16;
 				}
-				if (returnMask.contains(ReadMask.NOTECLASS)) {
+				if (readNoteClass) {
 					short noteClass = bufferPtr.getShort(bufferPos);
 					newData.setNoteClass(noteClass);
 
 					bufferPos+=2;
 				}
-				if (returnMask.contains(ReadMask.INDEXSIBLINGS)) {
+				if (readSiblings) {
 					int siblingCount = bufferPtr.getInt(bufferPos);
 					newData.setSiblingCount(siblingCount);
 
 					bufferPos+=4;
 				}
-				if (returnMask.contains(ReadMask.INDEXCHILDREN)) {
+				if (readChildren) {
 					int childCount = bufferPtr.getInt(bufferPos);
 					newData.setChildCount(childCount);
 
 					bufferPos+=4;
 				}
-				if (returnMask.contains(ReadMask.INDEXDESCENDANTS)) {
+				if (readDescendants) {
 					int descendantCount = bufferPtr.getInt(bufferPos);
 					newData.setDescendantCount(descendantCount);
 
 					bufferPos+=4;
 				}
-				if (returnMask.contains(ReadMask.INDEXANYUNREAD)) {
+				if (readAnyUnread) {
 					boolean isAnyUnread = bufferPtr.getShort(bufferPos) == 1;
 					newData.setAnyUnread(isAnyUnread);
 
 					bufferPos+=2;
 				}
-				if (returnMask.contains(ReadMask.INDENTLEVELS)) {
+				if (readLevels) {
 					short indentLevels = bufferPtr.getShort(bufferPos);
 					newData.setIndentLevels(indentLevels);
 
 					bufferPos += 2;
 				}
-				if (returnMask.contains(ReadMask.SCORE)) {
+				if (readScore) {
 					short score = bufferPtr.getShort(bufferPos);
 					newData.setFTScore(score);
 
 					bufferPos += 2;
 				}
-				if (returnMask.contains(ReadMask.INDEXUNREAD)) {
+				if (readUnread) {
 					boolean isUnread = bufferPtr.getShort(bufferPos) == 1;
 					newData.setUnread(isUnread);
 
 					bufferPos+=2;
 				}
-				if (returnMask.contains(ReadMask.INDEXPOSITION)) {
-					short level = bufferPtr.getShort(bufferPos);
-					int[] posArr = new int[level+1];
-					bufferPtr.read(bufferPos + 2 /* level */  + 2 /* MinLevel+MaxLevel */, posArr, 0, level+1);
+				if (readPosition) {
+					int level = Short.toUnsignedInt(bufferPtr.getShort(bufferPos));
+					int[] posArr = bufferPtr.getIntArray(bufferPos+2+2, level+1);
 
 					newData.setPosition(posArr);
 
 					bufferPos += 4 * (level + 2);
 				}
-				if (returnMask.contains(ReadMask.SUMMARYVALUES)) {
+				if (readSummaryValues) {
 					//				The information in a view summary of values is as follows:
 					//
 					//					ITEM_VALUE_TABLE containing header information (total length of summary, number of items in summary)
@@ -248,14 +217,11 @@ public class NotesLookupResultBufferDecoder {
 					//					value of item #3
 					//					....
 
-					int startBufferPosOfSummaryValues = bufferPos;
-
-					Pointer itemValueTablePtr = bufferPtr.share(bufferPos);
-					ItemValueTableDataImpl itemTableData = (ItemValueTableDataImpl) decodeItemValueTable(itemValueTablePtr,
-							convertStringsLazily, convertDominoDateTimeToCalendar, decodeAllValues);
+					ItemValueTableDataImpl itemTableData = (ItemValueTableDataImpl) decodeItemValueTable(bufferPtr.share(bufferPos),
+							convertStringsLazily, decodeAllValues);
 
 					//move to the end of the buffer
-					bufferPos = startBufferPosOfSummaryValues + itemTableData.getTotalBufferLength();
+					bufferPos += itemTableData.getTotalBufferLength();
 
 					Object[] decodedItemValues = new Object[itemTableData.getItemsCount()];
 					for (int c=0; c<itemTableData.getItemsCount(); c++) {
@@ -265,12 +231,11 @@ public class NotesLookupResultBufferDecoder {
 					//add some statistical information to the data object to be able to see which columns "pollute" the summary buffer
 					newData.setColumnValueSizesInBytes(itemTableData.getItemValueLengthsInBytes());
 				}
-				if (returnMask.contains(ReadMask.SUMMARY)) {
+				if (readSummary) {
 					int startBufferPosOfSummaryValues = bufferPos;
 
-					Pointer itemTablePtr = bufferPtr.share(bufferPos);
-					ItemTableDataImpl itemTableData = (ItemTableDataImpl) decodeItemTable(itemTablePtr, convertStringsLazily,
-							convertDominoDateTimeToCalendar, decodeAllValues);
+					ItemTableDataImpl itemTableData= (ItemTableDataImpl) decodeItemTable(bufferPtr.share(bufferPos), convertStringsLazily,
+							decodeAllValues);
 
 					//move to the end of the buffer
 					bufferPos = startBufferPosOfSummaryValues + itemTableData.getTotalBufferLength();
@@ -284,7 +249,7 @@ public class NotesLookupResultBufferDecoder {
 			}
 		}
 		
-		return new NotesViewLookupResultData(collectionStats, viewEntries, numEntriesSkipped, numEntriesReturned, signalFlags, pos, indexModifiedSequenceNo, retDiffTime);
+		return new NotesViewLookupResultData(collectionStats, Arrays.asList(viewEntries), numEntriesSkipped, numEntriesReturned, signalFlags, pos, indexModifiedSequenceNo, retDiffTime);
 	}
 
 	/**
@@ -296,7 +261,6 @@ public class NotesLookupResultBufferDecoder {
 	 * @param columnFormulasFixedOrder column item names/formulas in a fixed order (matching the summary buffer content)
 	 * @param bufferPtr pointer to a buffer
 	 * @param convertStringsLazily true to delay string conversion until the first use
-	 * @param convertJNADominoDateTimeToCalendar true to convert {@link JNADominoDateTime} values to {@link Calendar}
 	 * @param decodeAllValues true to decode all values in the buffer
 	 * @return item value table data
 	 */
@@ -304,9 +268,9 @@ public class NotesLookupResultBufferDecoder {
 			Database db,
 			int noteId,
 			LinkedHashMap<String,String> columnFormulasFixedOrder,
-			Pointer bufferPtr, boolean convertStringsLazily, boolean convertJNADominoDateTimeToCalendar, boolean decodeAllValues) {
+			Pointer bufferPtr, boolean convertStringsLazily, boolean decodeAllValues) {
 		
-		ItemValueTableDataImpl valueTable = (ItemValueTableDataImpl) decodeItemValueTable(bufferPtr, convertStringsLazily, convertJNADominoDateTimeToCalendar, decodeAllValues);
+		ItemValueTableDataImpl valueTable = (ItemValueTableDataImpl) decodeItemValueTable(bufferPtr, convertStringsLazily, decodeAllValues);
 		IItemTableData itemTableData = new ItemTableDataImpl(db, noteId, columnFormulasFixedOrder, valueTable);
 		return itemTableData;
 	}
@@ -320,7 +284,6 @@ public class NotesLookupResultBufferDecoder {
 	 * @param columnFormulasFixedOrder column item names/formulas in a fixed order (matching the summary buffer content)
 	 * @param bufferPtr pointer to a buffer
 	 * @param convertStringsLazily true to delay string conversion until the first use
-	 * @param convertJNADominoDateTimeToCalendar true to convert {@link JNADominoDateTime} values to {@link Calendar}
 	 * @param decodeAllValues true to decode all values in the buffer
 	 * @return item value table data
 	 */
@@ -328,9 +291,9 @@ public class NotesLookupResultBufferDecoder {
 			Database db,
 			int noteId,
 			LinkedHashMap<String,String> columnFormulasFixedOrder,
-			Pointer bufferPtr, boolean convertStringsLazily, boolean convertJNADominoDateTimeToCalendar, boolean decodeAllValues) {
+			Pointer bufferPtr, boolean convertStringsLazily, boolean decodeAllValues) {
 
-		ItemValueTableDataImpl valueTable = (ItemValueTableDataImpl) decodeItemValueTableLarge(bufferPtr, convertStringsLazily, convertJNADominoDateTimeToCalendar, decodeAllValues);
+		ItemValueTableDataImpl valueTable = (ItemValueTableDataImpl) decodeItemValueTableLarge(bufferPtr, convertStringsLazily, decodeAllValues);
 		IItemTableData itemTableData = new ItemTableDataImpl(db, noteId, columnFormulasFixedOrder, valueTable);
 		return itemTableData;
 	}
@@ -340,16 +303,12 @@ public class NotesLookupResultBufferDecoder {
 	 * 
 	 * @param bufferPtr pointer to a buffer
 	 * @param convertStringsLazily true to delay string conversion until the first use
-	 * @param convertJNADominoDateTimeToCalendar true to convert {@link JNADominoDateTime} values to {@link Calendar}
 	 * @param decodeAllValues true to decode all values in the buffer
 	 * @return item value table data
 	 */
 	public static IItemValueTableData decodeItemValueTableLarge(Pointer bufferPtr,
-			boolean convertStringsLazily, boolean convertJNADominoDateTimeToCalendar, boolean decodeAllValues) {
+			boolean convertStringsLazily, boolean decodeAllValues) {
 		int bufferPos = 0;
-		
-		//skip item value table header
-		bufferPos += JNANotesConstants.itemValueTableLargeSize;
 		
 //		The information in a view summary of values is as follows:
 //
@@ -366,8 +325,11 @@ public class NotesLookupResultBufferDecoder {
 //			value of item #3
 //			....
 		
-		int totalBufferLength = bufferPtr.getInt(0);// & 0xffff;
-		int itemsCount = bufferPtr.getShort(4) & 0xffff;
+		int totalBufferLength = bufferPtr.getInt(bufferPos);
+		int itemsCount = Short.toUnsignedInt(bufferPtr.getShort(bufferPos+4));
+        
+        //skip item value table header
+        bufferPos += JNANotesConstants.itemValueTableLargeSize;
 		
 		int[] itemValueLengths = new int[itemsCount];
 		//we don't have any item names:
@@ -381,13 +343,11 @@ public class NotesLookupResultBufferDecoder {
 		}
 
 		ItemValueTableDataImpl data = new ItemValueTableDataImpl(convertStringsLazily);
-		data.setPreferNotesTimeDates(!convertJNADominoDateTimeToCalendar);
 		data.m_totalBufferLength = totalBufferLength;
 		data.m_itemsCount = itemsCount;
 		
-		Pointer itemValuePtr = bufferPtr.share(bufferPos);
-		populateItemValueTableLargeData(itemValuePtr, itemsCount, itemNameLengths, itemValueLengths, data,
-				convertStringsLazily, convertJNADominoDateTimeToCalendar, decodeAllValues);
+		populateItemValueTableLargeData(bufferPtr, bufferPos, itemsCount, itemNameLengths, itemValueLengths, data,
+				convertStringsLazily, decodeAllValues);
 
 		return data;
 	}
@@ -397,16 +357,13 @@ public class NotesLookupResultBufferDecoder {
 	 * 
 	 * @param bufferPtr pointer to a buffer
 	 * @param convertStringsLazily true to delay string conversion until the first use
-	 * @param convertJNADominoDateTimeToCalendar true to convert {@link JNADominoDateTime} values to {@link Calendar}
 	 * @param decodeAllValues true to decode all values in the buffer
 	 * @return item value table data
 	 */
 	public static IItemValueTableData decodeItemValueTable(Pointer bufferPtr,
-			boolean convertStringsLazily, boolean convertJNADominoDateTimeToCalendar, boolean decodeAllValues) {
+			boolean convertStringsLazily, boolean decodeAllValues) {
 		int bufferPos = 0;
 		
-		//skip item value table header
-		bufferPos += JNANotesConstants.itemValueTableSize;
 		
 //		The information in a view summary of values is as follows:
 //
@@ -423,28 +380,26 @@ public class NotesLookupResultBufferDecoder {
 //			value of item #3
 //			....
 		
-		int totalBufferLength = bufferPtr.getShort(0) & 0xffff;
-		int itemsCount = bufferPtr.getShort(2) & 0xffff;
+		int totalBufferLength = Short.toUnsignedInt(bufferPtr.getShort(bufferPos));
+		int itemsCount = Short.toUnsignedInt(bufferPtr.getShort(bufferPos+2));
+
+        //skip item value table header
+        bufferPos += JNANotesConstants.itemValueTableSize;
 		
 		int[] itemValueLengths = new int[itemsCount];
-		//we don't have any item names:
-		int[] itemNameLengths = null;
 		
 		//read all item lengths
 		for (int j=0; j<itemsCount; j++) {
-			//convert USHORT to int without sign
-			itemValueLengths[j] = (int) (bufferPtr.getShort(bufferPos) & 0xffff);
+			itemValueLengths[j] = Short.toUnsignedInt(bufferPtr.getShort(bufferPos));
 			bufferPos += 2;
 		}
 
 		ItemValueTableDataImpl data = new ItemValueTableDataImpl(convertStringsLazily);
-		data.setPreferNotesTimeDates(!convertJNADominoDateTimeToCalendar);
 		data.m_totalBufferLength = totalBufferLength;
 		data.m_itemsCount = itemsCount;
 
-		Pointer itemValuePtr = bufferPtr.share(bufferPos);
-		populateItemValueTableData(itemValuePtr, itemsCount, itemNameLengths, itemValueLengths, data,
-				convertStringsLazily, convertJNADominoDateTimeToCalendar, decodeAllValues);
+		populateItemValueTableData(bufferPtr, bufferPos, itemsCount, null, itemValueLengths, data,
+				convertStringsLazily, decodeAllValues);
 
 		return data;
 	}
@@ -460,20 +415,19 @@ public class NotesLookupResultBufferDecoder {
 	 * @param convertJNADominoDateTimeToCalendar true to convert {@link JNADominoDateTime} values to {@link Calendar}
 	 * @param decodeAllValues true to decode all values in the buffer
 	 */
-	@SuppressWarnings("deprecation")
-	private static void populateItemValueTableData(Pointer bufferPtr, int itemsCount,
+	private static void populateItemValueTableData(Pointer bufferPtr, int bufferPosInit, int itemsCount,
 			int[] itemNameLengths, int[] itemValueLengths, ItemValueTableDataImpl retData, boolean convertStringsLazily,
-			boolean convertJNADominoDateTimeToCalendar, boolean decodeAllValues) {
-		int bufferPos = 0;
+			boolean decodeAllValues) {
+		int bufferPos = bufferPosInit;
 		String[] itemNames = new String[itemsCount];
 		int[] itemDataTypes = new int[itemsCount];
-		Pointer[] itemValueBufferPointers = new Pointer[itemsCount];
+        int[] itemValueBufferOffsets = new int[itemsCount];
 		int[] itemValueBufferSizes = new int[itemsCount];
 		Object[] decodedItemValues = new Object[itemsCount];
 		
 		for (int j=0; j<itemsCount; j++) {
 			if (itemNameLengths!=null && itemNameLengths[j]>0) {
-				itemNames[j] = NotesStringUtils.fromLMBCS(bufferPtr.share(bufferPos), itemNameLengths[j]);
+              itemNames[j] = NotesStringUtils.fromLMBCS(bufferPtr, itemNameLengths[j], bufferPos);
 				bufferPos += itemNameLengths[j];
 			}
 			
@@ -487,64 +441,53 @@ public class NotesLookupResultBufferDecoder {
 				continue;
 			}
 			else {
-				itemDataTypes[j] = bufferPtr.getShort(bufferPos) & 0xffff;
+				itemDataTypes[j] = Short.toUnsignedInt(bufferPtr.getShort(bufferPos));
 				
 				//add data type size to position
 				bufferPos += 2;
 				
 				//read item values
-				itemValueBufferPointers[j] = bufferPtr.share(bufferPos);
+				itemValueBufferOffsets[j] = bufferPos;
 				itemValueBufferSizes[j] = itemValueLengths[j] - 2;
 				
 				//skip item value
 				bufferPos += (itemValueLengths[j] - 2);
 
 				if (decodeAllValues) {
-					int itemValueBufferSizeAsInt = (int) (itemValueBufferSizes[j] & 0xffffffff);
+					int itemValueBufferSizeAsInt = itemValueBufferSizes[j];
 
 					switch(itemDataTypes[j]) {
 					  case ItemDataTypeConstants.TYPE_TEXT:
-					    Object strVal = ItemDecoder.decodeTextValue(itemValueBufferPointers[j], itemValueBufferSizeAsInt, convertStringsLazily);
+					    Object strVal = ItemDecoder.decodeTextValue(bufferPtr, itemValueBufferSizeAsInt, convertStringsLazily, itemValueBufferOffsets[j]);
                         decodedItemValues[j] = strVal;
                         break;
 					  case ItemDataTypeConstants.TYPE_TEXT_LIST:
                         //read a text list item value
-                        List<Object> listValues = itemValueBufferSizeAsInt==0 ? Collections.emptyList() : ItemDecoder.decodeTextListValue(itemValueBufferPointers[j], convertStringsLazily);
+                        List<Object> listValues = itemValueBufferSizeAsInt==0 ? Collections.emptyList() : ItemDecoder.decodeTextListValue(bufferPtr, convertStringsLazily, itemValueBufferOffsets[j]);
                         decodedItemValues[j]  = listValues;
 					    break;
 					  case ItemDataTypeConstants.TYPE_NUMBER:
-                        double numVal = ItemDecoder.decodeNumber(itemValueBufferPointers[j], itemValueBufferSizeAsInt);
+                        double numVal = bufferPtr.getDouble(itemValueBufferOffsets[j]);
                         decodedItemValues[j] = numVal;
 					    break;
 					  case ItemDataTypeConstants.TYPE_TIME:
-                        if (convertJNADominoDateTimeToCalendar) {
-                          Calendar cal = ItemDecoder.decodeTimeDate(itemValueBufferPointers[j], itemValueBufferSizeAsInt);
-                          decodedItemValues[j] = cal;
-                        } else {
-                          DominoDateTime td = ItemDecoder.decodeTimeDateAsNotesTimeDate(itemValueBufferPointers[j], itemValueBufferSizeAsInt);
-                          decodedItemValues[j] = td;
-                        }
+                        DominoDateTime td = ItemDecoder.decodeTimeDateAsNotesTimeDate(bufferPtr, itemValueBufferSizeAsInt, itemValueBufferOffsets[j]);
+                        decodedItemValues[j] = td;
 					    break;
 					  case ItemDataTypeConstants.TYPE_NUMBER_RANGE:
-					    List<Object> numberList = ItemDecoder.decodeNumberList(itemValueBufferPointers[j], itemValueBufferSizeAsInt);
+					    List<Object> numberList = ItemDecoder.decodeNumberList(bufferPtr, itemValueBufferSizeAsInt, itemValueBufferOffsets[j]);
                         decodedItemValues[j]  = numberList;
 					    break;
 					  case ItemDataTypeConstants.TYPE_TIME_RANGE:
-					    List<Object> calendarValues;
-                        if (convertJNADominoDateTimeToCalendar) {
-                            calendarValues = ItemDecoder.decodeTimeDateList(itemValueBufferPointers[j]);
-                        }
-                        else {
-                            calendarValues = ItemDecoder.decodeTimeDateListAsNotesTimeDate(itemValueBufferPointers[j]);
-                        }
-                        decodedItemValues[j] = calendarValues;
+                        decodedItemValues[j] = ItemDecoder.decodeTimeDateListAsNotesTimeDate(bufferPtr, itemValueBufferOffsets[j]);
 					    break;
 					}
 				}
 			}
 		}
 		
-		retData.m_itemValueBufferPointers = itemValueBufferPointers;
+		retData.m_ptr = bufferPtr;
+		retData.m_itemValueBufferOffsets = itemValueBufferOffsets;
 		retData.m_itemValueBufferSizes = itemValueBufferSizes;
 		retData.m_itemValues = decodedItemValues;
 		retData.m_itemDataTypes = itemDataTypes;
@@ -563,23 +506,22 @@ public class NotesLookupResultBufferDecoder {
 	 * @param itemValueLengths lengths of the item values
 	 * @param retData data object to populate
 	 * @param convertStringsLazily true to delay string conversion until the first use
-	 * @param convertJNADominoDateTimeToCalendar true to convert {@link JNADominoDateTime} values to {@link Calendar}
 	 * @param decodeAllValues true to decode all values in the buffer
 	 */
-	@SuppressWarnings("deprecation")
-	private static void populateItemValueTableLargeData(Pointer bufferPtr, int itemsCount,
+	private static void populateItemValueTableLargeData(Pointer bufferPtr, int bufferPosInit, int itemsCount,
 			int[] itemNameLengths, int[] itemValueLengths, ItemValueTableDataImpl retData, boolean convertStringsLazily,
-			boolean convertJNADominoDateTimeToCalendar, boolean decodeAllValues) {
-		int bufferPos = 0;
+			boolean decodeAllValues) {
+		int bufferPos = bufferPosInit;
 		String[] itemNames = new String[itemsCount];
 		int[] itemDataTypes = new int[itemsCount];
 		Pointer[] itemValueBufferPointers = new Pointer[itemsCount];
+		int[] itemValueBufferOffsets = new int[itemsCount];
 		int[] itemValueBufferSizes = new int[itemsCount];
 		Object[] decodedItemValues = new Object[itemsCount];
 		
 		for (int j=0; j<itemsCount; j++) {
 			if (itemNameLengths!=null && itemNameLengths[j]>0) {
-				itemNames[j] = NotesStringUtils.fromLMBCS(bufferPtr.share(bufferPos), itemNameLengths[j]);
+				itemNames[j] = NotesStringUtils.fromLMBCS(bufferPtr, itemNameLengths[j], bufferPos);
 				bufferPos += itemNameLengths[j];
 			}
 			
@@ -593,13 +535,14 @@ public class NotesLookupResultBufferDecoder {
 				continue;
 			}
 			else {
-				itemDataTypes[j] = bufferPtr.getShort(bufferPos) & 0xffff;
+				itemDataTypes[j] = Short.toUnsignedInt(bufferPtr.getShort(bufferPos));
 				
 				//add data type size to position
 				bufferPos += 2;
 				
 				//read item values
-				itemValueBufferPointers[j] = bufferPtr.share(bufferPos);
+				itemValueBufferPointers[j] = bufferPtr;
+				itemValueBufferOffsets[j] = bufferPos;
 				itemValueBufferSizes[j] = itemValueLengths[j] - 2;
 				
 				//skip item value
@@ -613,47 +556,36 @@ public class NotesLookupResultBufferDecoder {
 					
 					switch(itemDataTypes[j]) {
 					  case ItemDataTypeConstants.TYPE_TEXT:
-					    Object strVal = ItemDecoder.decodeTextValue(itemValueBufferPointers[j], itemValueBufferSizeAsInt, convertStringsLazily);
+					    Object strVal = ItemDecoder.decodeTextValue(itemValueBufferPointers[j], itemValueBufferSizeAsInt, convertStringsLazily, itemValueBufferOffsets[j]);
                         decodedItemValues[j] = strVal;
                         break;
 					  case ItemDataTypeConstants.TYPE_TEXT_LIST:
 					    //read a text list item value
-                        List<Object> listValues = itemValueBufferSizeAsInt==0 ? Collections.emptyList() : ItemDecoder.decodeTextListValue(itemValueBufferPointers[j], convertStringsLazily);
+                        List<Object> listValues = itemValueBufferSizeAsInt==0 ? Collections.emptyList() : ItemDecoder.decodeTextListValue(itemValueBufferPointers[j], convertStringsLazily, itemValueBufferOffsets[j]);
                         decodedItemValues[j]  = listValues;
 					    break;
 					  case ItemDataTypeConstants.TYPE_NUMBER:
-					    double numVal = ItemDecoder.decodeNumber(itemValueBufferPointers[j], itemValueBufferSizeAsInt);
+					    double numVal = itemValueBufferPointers[j].getDouble(itemValueBufferOffsets[j]);
                         decodedItemValues[j] = numVal;
 					    break;
 					  case ItemDataTypeConstants.TYPE_TIME:
-                        if (convertJNADominoDateTimeToCalendar) {
-                          Calendar cal = ItemDecoder.decodeTimeDate(itemValueBufferPointers[j], itemValueBufferSizeAsInt);
-                          decodedItemValues[j] = cal;
-                        } else {
-                          DominoDateTime td = ItemDecoder.decodeTimeDateAsNotesTimeDate(itemValueBufferPointers[j], itemValueBufferSizeAsInt);
-                          decodedItemValues[j] = td;
-                        }
+                        DominoDateTime td = ItemDecoder.decodeTimeDateAsNotesTimeDate(itemValueBufferPointers[j], itemValueBufferSizeAsInt, itemValueBufferOffsets[j]);
+                        decodedItemValues[j] = td;
 					    break;
 					  case ItemDataTypeConstants.TYPE_NUMBER_RANGE:
-					    List<Object> numberList = ItemDecoder.decodeNumberList(itemValueBufferPointers[j], itemValueBufferSizeAsInt);
+					    List<Object> numberList = ItemDecoder.decodeNumberList(itemValueBufferPointers[j], itemValueBufferSizeAsInt, itemValueBufferOffsets[j]);
                         decodedItemValues[j]  = numberList;
 					    break;
 					  case ItemDataTypeConstants.TYPE_TIME_RANGE:
-					    List<Object> calendarValues;
-                        if (convertJNADominoDateTimeToCalendar) {
-                            calendarValues = ItemDecoder.decodeTimeDateList(itemValueBufferPointers[j]);
-                        }
-                        else {
-                            calendarValues = ItemDecoder.decodeTimeDateListAsNotesTimeDate(itemValueBufferPointers[j]);
-                        }
-                        decodedItemValues[j] = calendarValues;
+                        decodedItemValues[j] = ItemDecoder.decodeTimeDateListAsNotesTimeDate(itemValueBufferPointers[j], itemValueBufferOffsets[j]);
 					    break;
 					}
 				}
 			}
 		}
 		
-		retData.m_itemValueBufferPointers = itemValueBufferPointers;
+		retData.m_ptr = bufferPtr;
+		retData.m_itemValueBufferOffsets = itemValueBufferOffsets;
 		retData.m_itemValueBufferSizes = itemValueBufferSizes;
 		retData.m_itemValues = decodedItemValues;
 		retData.m_itemDataTypes = itemDataTypes;
@@ -669,41 +601,41 @@ public class NotesLookupResultBufferDecoder {
 	 * 
 	 * @param bufferPtr pointer to a buffer
 	 * @param convertStringsLazily true to delay string conversion until the first use
-	 * @param convertJNADominoDateTimeToCalendar true to convert {@link JNADominoDateTime} values to {@link Calendar}
 	 * @param decodeAllValues true to decode all values in the buffer
 	 * @return data
 	 */
 	public static IItemTableData decodeItemTableLarge(Pointer bufferPtr,
-			boolean convertStringsLazily, boolean convertJNADominoDateTimeToCalendar, boolean decodeAllValues) {
+			boolean convertStringsLazily, boolean decodeAllValues) {
 		int bufferPos = 0;
-		NotesItemTableLargeStruct itemTable = NotesItemTableLargeStruct.newInstance(bufferPtr);
-		itemTable.read();
+		// ULONG Length
+		// USHORT Items
+		// USHORT filler
 
-		//skip item table header
-		bufferPos += itemTable.size();
-
-		int itemsCount = itemTable.getItemsAsInt();
+		int length = bufferPtr.getInt(bufferPos);
+		int itemsCount = Short.toUnsignedInt(bufferPtr.getShort(bufferPos+4));
 		int[] itemValueLengths = new int[itemsCount];
 		int[] itemNameLengths = new int[itemsCount];
 
-		//read  ITEM_LARGE structures for each item
+        //skip item table header
+        bufferPos += 8;
+
+		//read ITEM_LARGE structures for each item
+		// USHORT NameLength
+		// USHORT filler
+		// ULONG ValueLength
 		for (int j=0; j<itemsCount; j++) {
-			Pointer itemPtr = bufferPtr.share(bufferPos);
-			itemNameLengths[j] = itemPtr.getShort(0) & 0xffff;
-			//4 -> skip filler WORD
-			itemValueLengths[j] = itemPtr.share(4).getInt(0);
+			itemNameLengths[j] = Short.toUnsignedInt(bufferPtr.getShort(bufferPos));
+			itemValueLengths[j] = bufferPtr.getInt(bufferPos+4);
 			
 			bufferPos += JNANotesConstants.tableItemLargeSize;
 		}
 
 		ItemTableDataImpl data = new ItemTableDataImpl(convertStringsLazily);
-		data.setPreferNotesTimeDates(!convertJNADominoDateTimeToCalendar);
-		data.m_totalBufferLength = itemTable.getLengthAsInt();
+		data.m_totalBufferLength = length;
 		data.m_itemsCount = itemsCount;
 		
-		Pointer itemValuePtr = bufferPtr.share(bufferPos);
-		populateItemValueTableLargeData(itemValuePtr, itemsCount, itemNameLengths, itemValueLengths,
-				data, convertStringsLazily, convertJNADominoDateTimeToCalendar, decodeAllValues);
+		populateItemValueTableLargeData(bufferPtr, bufferPos, itemsCount, itemNameLengths, itemValueLengths,
+				data, convertStringsLazily, decodeAllValues);
 		
 		return data;
 	}
@@ -713,18 +645,12 @@ public class NotesLookupResultBufferDecoder {
 	 * 
 	 * @param bufferPtr pointer to a buffer
 	 * @param convertStringsLazily true to delay string conversion until the first use
-	 * @param convertJNADominoDateTimeToCalendar true to convert {@link JNADominoDateTime} values to {@link Calendar}
 	 * @param decodeAllValues true to decode all values in the buffer
 	 * @return data
 	 */
 	public static IItemTableData decodeItemTable(Pointer bufferPtr,
-			boolean convertStringsLazily, boolean convertJNADominoDateTimeToCalendar, boolean decodeAllValues) {
+			boolean convertStringsLazily, boolean decodeAllValues) {
 		int bufferPos = 0;
-		NotesItemTableStruct itemTable = NotesItemTableStruct.newInstance(bufferPtr);
-		itemTable.read();
-		
-		//skip item table header
-		bufferPos += itemTable.size();
 
 //		typedef struct {
 //			   USHORT Length; /*  total length of this buffer */
@@ -732,28 +658,30 @@ public class NotesLookupResultBufferDecoder {
 //			/* now come an array of ITEMs */
 //			/* now comes the packed text containing the item names. */
 //			} ITEM_TABLE;					
-		
-		int itemsCount = itemTable.getItemsAsInt();
+
+        int length = Short.toUnsignedInt(bufferPtr.getShort(bufferPos+0));
+		int itemsCount = Short.toUnsignedInt(bufferPtr.getShort(bufferPos+2));
 		int[] itemValueLengths = new int[itemsCount];
 		int[] itemNameLengths = new int[itemsCount];
 		
+        //skip item table header
+        bufferPos += 4;
+		
 		//read ITEM structures for each item
 		for (int j=0; j<itemsCount; j++) {
-			Pointer itemPtr = bufferPtr.share(bufferPos);
-			itemNameLengths[j] = itemPtr.getShort(0) & 0xffff;
-			itemValueLengths[j] = itemPtr.share(2).getShort(0) & 0xffff;
+			itemNameLengths[j] = Short.toUnsignedInt(bufferPtr.getShort(bufferPos));
+			itemValueLengths[j] = Short.toUnsignedInt(bufferPtr.getShort(bufferPos+2));
 			
 			bufferPos += JNANotesConstants.tableItemSize;
 		}
 		
 		ItemTableDataImpl data = new ItemTableDataImpl(convertStringsLazily);
-		data.setPreferNotesTimeDates(!convertJNADominoDateTimeToCalendar);
-		data.m_totalBufferLength = itemTable.getLengthAsInt();
 		data.m_itemsCount = itemsCount;
+		data.m_totalBufferLength = length; 
 		
-		Pointer itemValuePtr = bufferPtr.share(bufferPos);
-		populateItemValueTableData(itemValuePtr, itemsCount, itemNameLengths, itemValueLengths,
-				data, convertStringsLazily, convertJNADominoDateTimeToCalendar, decodeAllValues);
+		//ByteBuffer itemValuePtr = share(bufferPtr, bufferPos);
+		populateItemValueTableData(bufferPtr, bufferPos, itemsCount, itemNameLengths, itemValueLengths,
+				data, convertStringsLazily, decodeAllValues);
 		
 		return data;
 	}
@@ -764,8 +692,9 @@ public class NotesLookupResultBufferDecoder {
 	 * @author Karsten Lehmann
 	 */
 	private static class ItemValueTableDataImpl implements IItemValueTableData {
-		protected Pointer[] m_itemValueBufferPointers;
+		protected Pointer m_ptr;
 		protected int[] m_itemValueBufferSizes;
+		protected int[] m_itemValueBufferOffsets;
 		protected Object[] m_itemValues;
 		protected int[] m_itemDataTypes;
 		protected int m_totalBufferLength;
@@ -773,7 +702,6 @@ public class NotesLookupResultBufferDecoder {
 		protected int[] m_itemValueLengthsInBytes;
 		protected boolean m_convertStringsLazily;
 		protected boolean m_freed;
-		private boolean m_preferJNADominoDateTimes;
 		
 		public ItemValueTableDataImpl(boolean convertStringsLazily) {
 			m_convertStringsLazily = convertStringsLazily;
@@ -785,16 +713,6 @@ public class NotesLookupResultBufferDecoder {
 		
 		public boolean isFreed() {
 			return m_freed;
-		}
-		
-		@Override
-		public void setPreferNotesTimeDates(boolean b) {
-			m_preferJNADominoDateTimes = b;
-		}
-		
-		@Override
-		public boolean isPreferNotesTimeDates() {
-			return m_preferJNADominoDateTimes;
 		}
 
 		@Override
@@ -810,73 +728,30 @@ public class NotesLookupResultBufferDecoder {
 
 				switch(type) {
 				  case ItemDataTypeConstants.TYPE_TEXT:
-				    m_itemValues[index] = ItemDecoder.decodeTextValue(m_itemValueBufferPointers[index], itemValueBufferSizeAsInt, m_convertStringsLazily);
+				    m_itemValues[index] = ItemDecoder.decodeTextValue(m_ptr, itemValueBufferSizeAsInt, m_convertStringsLazily, m_itemValueBufferOffsets[index]);
 				    break;
 				  case ItemDataTypeConstants.TYPE_TEXT_LIST:
 				    //read a text list item value
-                    m_itemValues[index] = itemValueBufferSizeAsInt==0 ? Collections.emptyList() : ItemDecoder.decodeTextListValue(m_itemValueBufferPointers[index], m_convertStringsLazily);
+                    m_itemValues[index] = itemValueBufferSizeAsInt==0 ? Collections.emptyList() : ItemDecoder.decodeTextListValue(m_ptr, m_convertStringsLazily, m_itemValueBufferOffsets[index]);
 				    break;
 				  case ItemDataTypeConstants.TYPE_NUMBER:
-				    m_itemValues[index] = ItemDecoder.decodeNumber(m_itemValueBufferPointers[index], itemValueBufferSizeAsInt);
+				    m_itemValues[index] = m_ptr.getDouble(m_itemValueBufferOffsets[index]);
 				    break;
 				  case ItemDataTypeConstants.TYPE_TIME:
 				    //we always store JNADominoDateTime and convert to Calendar if requested by caller
-                    m_itemValues[index] = ItemDecoder.decodeTimeDateAsNotesTimeDate(m_itemValueBufferPointers[index], itemValueBufferSizeAsInt);
+                    m_itemValues[index] = ItemDecoder.decodeTimeDateAsNotesTimeDate(m_ptr, itemValueBufferSizeAsInt, m_itemValueBufferOffsets[index]);
 				    break;
 				  case ItemDataTypeConstants.TYPE_NUMBER_RANGE:
-				    m_itemValues[index] = ItemDecoder.decodeNumberList(m_itemValueBufferPointers[index], itemValueBufferSizeAsInt);
+				    m_itemValues[index] = ItemDecoder.decodeNumberList(m_ptr, itemValueBufferSizeAsInt, m_itemValueBufferOffsets[index]);
 				    break;
 				  case ItemDataTypeConstants.TYPE_TIME_RANGE:
 				    //we always store a List of JNADominoDateTime and convert to Calendar if requested by caller
-                    m_itemValues[index] = ItemDecoder.decodeTimeDateListAsNotesTimeDate(m_itemValueBufferPointers[index]);
+                    m_itemValues[index] = ItemDecoder.decodeTimeDateListAsNotesTimeDate(m_ptr, m_itemValueBufferOffsets[index]);
 				    break;
 				}
 			}
 			
-			if (type == ItemDataTypeConstants.TYPE_TIME && !isPreferNotesTimeDates()) {
-				if (m_itemValues[index] instanceof JNADominoDateTime) {
-					return NotesDateTimeUtils.timeDateToCalendar((JNADominoDateTime)m_itemValues[index]);
-				}
-				else if (m_itemValues[index] instanceof JNADominoDateTime[]) {
-					JNADominoDateTime[] range = (JNADominoDateTime[]) m_itemValues[index];
-					Calendar[] convertedRange = new Calendar[] {NotesDateTimeUtils.timeDateToCalendar(range[0]), NotesDateTimeUtils.timeDateToCalendar(range[1])};
-					return convertedRange;
-				}
-				else {
-					//should not happen
-					return m_itemValues[index];
-				}
-			}
-			else if (type == ItemDataTypeConstants.TYPE_TIME_RANGE && m_itemValues[index] instanceof List && !isPreferNotesTimeDates()) {
-				@SuppressWarnings("unchecked")
-				List<Object> tdList = (List<Object>) m_itemValues[index];
-				
-				List<Object> calList = new ArrayList<>(tdList.size());
-				
-				for (int i=0; i<tdList.size(); i++) {
-					if (tdList.get(i) instanceof JNADominoDateTime) {
-						calList.add(NotesDateTimeUtils.timeDateToCalendar((JNADominoDateTime) tdList.get(i)));
-					}
-					else if (tdList.get(i) instanceof DefaultDominoDateRange) {
-						DefaultDominoDateRange range = (DefaultDominoDateRange) tdList.get(i);
-						Calendar[] convertedRange = new Calendar[] {NotesDateTimeUtils.timeDateToCalendar((JNADominoDateTime)range.getStartDateTime()), NotesDateTimeUtils.timeDateToCalendar((JNADominoDateTime)range.getEndDateTime())};
-						calList.add(convertedRange);
-					}
-					else if (tdList.get(i) instanceof JNADominoDateTime[]) {
-						JNADominoDateTime[] range = (JNADominoDateTime[]) tdList.get(i);
-						Calendar[] convertedRange = new Calendar[] {NotesDateTimeUtils.timeDateToCalendar(range[0]), NotesDateTimeUtils.timeDateToCalendar(range[1])};
-						calList.add(convertedRange);
-					}
-					else {
-						//should not happen
-						calList.add(tdList.get(i));
-					}
-				}
-				
-				return calList;
-			} else {
-				return m_itemValues[index];
-			}
+			return m_itemValues[index];
 		}
 		
 		@Override
@@ -937,7 +812,8 @@ public class NotesLookupResultBufferDecoder {
 			m_itemNames = columnFormulasFixedOrder==null ? new String[0] : columnFormulasFixedOrder.keySet().toArray(new String[0]);
 			
 			m_wrappedValueTable = valueTable;
-			m_itemValueBufferPointers = valueTable.m_itemValueBufferPointers;
+			m_ptr = valueTable.m_ptr;
+			m_itemValueBufferOffsets = valueTable.m_itemValueBufferOffsets;
 			m_itemValueBufferSizes = valueTable.m_itemValueBufferSizes;
 			m_itemValues = valueTable.m_itemValues;
 			m_itemDataTypes = valueTable.m_itemDataTypes;
@@ -971,7 +847,6 @@ public class NotesLookupResultBufferDecoder {
 					}
 				}
 			};
-			setPreferNotesTimeDates(true);
 		}
 		
 		public ItemTableDataImpl(boolean convertStringsLazily) {
@@ -1145,9 +1020,6 @@ public class NotesLookupResultBufferDecoder {
 						data.put(m_itemNames[i], val);
 					}
 				}
-				else if(!isPreferNotesTimeDates() && val instanceof JNADominoDateTime) {
-					data.put(m_itemNames[i], NotesDateTimeUtils.timeDateToCalendar((JNADominoDateTime)val));
-				}
 				else if (val instanceof List) {
 					if (decodeLMBCS) {
 						//check for LMBCS strings and JNADominoDateTime
@@ -1160,10 +1032,6 @@ public class NotesLookupResultBufferDecoder {
 								hasLMBCS = true;
 								break;
 							}
-							else if (!isPreferNotesTimeDates() && valAsList.get(j) instanceof JNADominoDateTime) {
-								hasTimeDate = true;
-								break;
-							}
 						}
 						
 						if (hasLMBCS || hasTimeDate) {
@@ -1172,11 +1040,7 @@ public class NotesLookupResultBufferDecoder {
 								Object currObj = valAsList.get(j);
 								if (currObj instanceof LMBCSString) {
 									convList.add(((LMBCSString)currObj).getValue());
-								}
-								else if (!isPreferNotesTimeDates() && currObj instanceof JNADominoDateTime) {
-									convList.add(NotesDateTimeUtils.timeDateToCalendar((JNADominoDateTime)currObj));
-								}
-								else {
+								} else {
 									convList.add(currObj);
 								}
 							}
@@ -1198,4 +1062,9 @@ public class NotesLookupResultBufferDecoder {
 		}
 	}
 	
+	@FunctionalInterface
+	private interface Pos extends AutoCloseable {
+	  @Override
+	  void close();
+	}
 }

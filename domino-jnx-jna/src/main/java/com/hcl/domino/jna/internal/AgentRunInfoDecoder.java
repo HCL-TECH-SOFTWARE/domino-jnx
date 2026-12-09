@@ -16,11 +16,9 @@
  */
 package com.hcl.domino.jna.internal;
 
-import static com.hcl.domino.commons.util.NotesErrorUtils.checkResult;
-
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
 import java.util.Arrays;
 import java.util.Optional;
-
 import com.hcl.domino.commons.design.agent.DefaultAgentLastRunInfo;
 import com.hcl.domino.commons.misc.ODSTypes;
 import com.hcl.domino.data.Database;
@@ -66,16 +64,16 @@ public enum AgentRunInfoDecoder {
     
     HANDLE.ByReference hDb = database.getAdapter(HANDLE.ByReference.class);
     IntByReference objectSize = new IntByReference();
-    checkResult(LockUtil.lockHandle(hDb, dbHandleByVal ->
+    LockUtil.lockHandle(hDb, dbHandleByVal ->
       NotesCAPI.get().NSFDbGetObjectSize(
           dbHandleByVal,
         objDescriptor.getRRV(),
-        objectType.get().getValue().shortValue(),
+        word(objectType.get().getValue().shortValue()),
         objectSize,
         null,
         null
-      )
-    ));
+      ).orElseThrow()
+    );
     if(objectSize.getValue() == 0) {
       return Optional.empty();
     }
@@ -86,16 +84,16 @@ public enum AgentRunInfoDecoder {
     DHANDLE.ByReference rethBuffer = DHANDLE.newInstanceByReference();
 
     // Get a handle to the header object and read it into a structure
-    int headerLen = NotesCAPI.get().ODSLength(ODSTypes._ODS_ASSISTRUNOBJECTHEADER);
-    checkResult(LockUtil.lockHandle(hDb, (dbHandleByVal) ->
+    int headerLen = NotesCAPI.get().ODSLength(word(ODSTypes._ODS_ASSISTRUNOBJECTHEADER)).getValue();
+    LockUtil.lockHandle(hDb, (dbHandleByVal) ->
       NotesCAPI.get().NSFDbReadObject(
         dbHandleByVal,
         objDescriptor.getRRV(),
         offset[0], 
         headerLen,
         rethBuffer
-      )
-    ));
+      ).orElseThrow()
+    );
     AssistRunObjectHeader header = LockUtil.lockHandle(rethBuffer, hBuffer -> {
       try {
         return Mem.OSLockObject(hBuffer, pObject -> {
@@ -112,18 +110,18 @@ public enum AgentRunInfoDecoder {
     if(entryCount == 0) {
       return Optional.empty();
     }
-    int entryLen = NotesCAPI.get().ODSLength(ODSTypes._ODS_ASSISTRUNOBJECTENTRY);
+    int entryLen = NotesCAPI.get().ODSLength(word(ODSTypes._ODS_ASSISTRUNOBJECTENTRY)).getValue();
     
     // Read all entry objects into our handle
-    checkResult(LockUtil.lockHandle(hDb, (dbHandleByVal) ->
+    LockUtil.lockHandle(hDb, (dbHandleByVal) ->
       NotesCAPI.get().NSFDbReadObject(
         dbHandleByVal,
         objDescriptor.getRRV(),
         offset[0], 
         entryLen * header.getEntries(),
         rethBuffer
-      )
-    ));
+      ).orElseThrow()
+    );
     
     AssistRunObjectEntry[] entries = new AssistRunObjectEntry[entryCount];
     boolean shouldContinue = LockUtil.lockHandle(rethBuffer, hBuffer ->
@@ -160,17 +158,17 @@ public enum AgentRunInfoDecoder {
     
     
     // Next up is the run info struct
-    int runInfoLen = NotesCAPI.get().ODSLength(ODSTypes._ODS_ASSISTRUNINFO);
+    int runInfoLen = NotesCAPI.get().ODSLength(word(ODSTypes._ODS_ASSISTRUNINFO)).getValue();
     
-    checkResult(LockUtil.lockHandle(hDb, (dbHandleByVal) ->
+    LockUtil.lockHandle(hDb, (dbHandleByVal) ->
       NotesCAPI.get().NSFDbReadObject(
         dbHandleByVal,
         objDescriptor.getRRV(),
         offset[0], 
         runInfoLen,
         rethBuffer
-      )
-    ));
+      ).orElseThrow()
+    );
     
     AssistRunInfo info = LockUtil.lockHandle(rethBuffer, hBuffer -> {
       try {
@@ -191,15 +189,15 @@ public enum AgentRunInfoDecoder {
       if(thisEntryLen == 0) {
         varData[i] = new byte[0];
       } else {
-        checkResult(LockUtil.lockHandle(hDb, (dbHandleByVal) ->
+        LockUtil.lockHandle(hDb, (dbHandleByVal) ->
           NotesCAPI.get().NSFDbReadObject(
             dbHandleByVal,
             objDescriptor.getRRV(),
             offset[0], 
             (int)thisEntryLen,
             rethBuffer
-          )
-        ));
+          ).orElseThrow()
+        );
         
         varData[i] = LockUtil.lockHandle(rethBuffer, hBuffer -> {
           try {

@@ -16,6 +16,7 @@
  */
 package com.hcl.domino.util;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
@@ -422,66 +423,126 @@ public class JNXStringUtil {
    * @since 1.48.0
    */
   public static String toUNID(long innardsFile, long innardsNote) {
-    StringBuilder result = new StringBuilder();
+    byte[] result = new byte[32];
     
     String file = Long.toHexString(innardsFile);
-    for(int i = 0; i < 16 - file.length(); i++) {
-      result.append('0');
+    int offset = 0;
+    int i;
+    for(i = 0; i < 16 - file.length(); i++) {
+      result[i] = '0';
     }
+    offset = i;
     for(char c : file.toCharArray()) {
       switch(c) {
         case 'a':
-          result.append('A');
+          result[offset] = 'A';
           break;
         case 'b':
-          result.append('B');
+          result[offset] = 'B';
           break;
         case 'c':
-          result.append('C');
+          result[offset] = 'C';
           break;
         case 'd':
-          result.append('D');
+          result[offset] = 'D';
           break;
         case 'e':
-          result.append('E');
+          result[offset] = 'E';
           break;
         case 'f':
-          result.append('F');
+          result[offset] = 'F';
           break;
         default:
-          result.append(c);
+          result[offset] = (byte)c;
       }
+      offset++;
     }
     
     String note = Long.toHexString(innardsNote);
-    for(int i = 0; i < 16 - note.length(); i++) {
-      result.append('0');
+    for(i = 0; i < 16 - note.length(); i++) {
+      result[offset+i] = '0';
     }
+    offset += i;
     for(char c : note.toCharArray()) {
       switch(c) {
         case 'a':
-          result.append('A');
+          result[offset] = 'A';
           break;
         case 'b':
-          result.append('B');
+          result[offset] = 'B';
           break;
         case 'c':
-          result.append('C');
+          result[offset] = 'C';
           break;
         case 'd':
-          result.append('D');
+          result[offset] = 'D';
           break;
         case 'e':
-          result.append('E');
+          result[offset] = 'E';
           break;
         case 'f':
-          result.append('F');
+          result[offset] = 'F';
           break;
         default:
-          result.append(c);
+          result[offset] = (byte)c;
       }
+      offset++;
     }
     
-    return result.toString();
+    return new String(result, StandardCharsets.US_ASCII);
+  }
+  
+  public static long parseHex(String s, int start, int end) {
+    long result = 0;
+    for (int i = start; i < end; i++) {
+        char c = s.charAt(i);
+        result = (result << 4) | (c >= '0' && c <= '9' ? c - '0'
+                       : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                       : c >= 'a' && c <= 'f' ? c - 'a' + 10 : 0);
+    }
+    return result;
+  }
+  
+  /**
+   * Splits a string on the provided character delimiter, allowing for empty
+   * components.
+   * 
+   * @param val the string to split
+   * @param delim the character to split on
+   * @param allowEmpty whether to include empty strings in the result
+   * @param result the destination collection to write values to
+   * @since 1.57.0
+   */
+  public static void splitString(final String val, final char delim, final boolean allowEmpty, final Collection<String> result) {
+    splitString(val, delim, allowEmpty, false, result);
+  }
+  
+  /**
+   * Splits a string on the provided character delimiter, allowing for empty
+   * components.
+   * 
+   * @param val the string to split
+   * @param delim the character to split on
+   * @param allowEmpty whether to include empty strings in the result
+   * @param keepDelimiter whether delim should be kept in each string where it's found
+   * @param result the destination collection to write values to
+   * @since 1.57.0
+   */
+  public static void splitString(final String val, final char delim, final boolean allowEmpty, final boolean keepDelimiter, final Collection<String> result) {
+    if(val == null || val.isEmpty()) {
+      result.add("");
+      return;
+    }
+    int start = 0;
+    int end;
+    int pad = keepDelimiter ? 1 : 0;
+    while((end = val.indexOf(delim, start)) != -1) {
+      String sub = val.substring(start, end+pad);
+      if(allowEmpty || !sub.isEmpty()) {
+        result.add(sub);
+      }
+      start = end+1;
+    }
+    result.add(val.substring(start));
   }
 }

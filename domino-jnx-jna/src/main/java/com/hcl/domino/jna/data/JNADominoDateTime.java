@@ -16,6 +16,7 @@
  */
 package com.hcl.domino.jna.data;
 
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
 import java.nio.charset.StandardCharsets;
 import java.time.DayOfWeek;
 import java.time.Duration;
@@ -38,8 +39,9 @@ import com.hcl.domino.commons.data.DefaultDominoDateTime;
 import com.hcl.domino.commons.data.TimeFormat;
 import com.hcl.domino.commons.data.ZoneFormat;
 import com.hcl.domino.commons.util.InnardsConverter;
-import com.hcl.domino.commons.util.NotesErrorUtils;
 import com.hcl.domino.data.DominoDateTime;
+import com.hcl.domino.data.types.STATUS;
+import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.DisposableMemory;
 import com.hcl.domino.jna.internal.JNANotesConstants;
 import com.hcl.domino.jna.internal.NotesStringUtils;
@@ -51,8 +53,7 @@ import com.hcl.domino.jna.internal.structs.NotesTimeDateStruct;
 import com.hcl.domino.jna.internal.structs.NotesTimeStruct;
 import com.hcl.domino.misc.NotesConstants;
 import com.sun.jna.Memory;
-import com.sun.jna.Native;
-import com.sun.jna.ptr.ShortByReference;
+import com.sun.jna.ptr.PointerByReference;
 
 /**
  * Wrapper class for the TIMEDATE C API data structure.
@@ -88,7 +89,7 @@ public class JNADominoDateTime extends DefaultDominoDateTime {
 	 */
 	public static DominoDateTime createWildcardDateTime() {
 		NotesTimeDateStruct struct = NotesTimeDateStruct.newInstance();
-		NotesCAPI.get().TimeConstant(NotesConstants.TIMEDATE_WILDCARD, struct);
+		NotesCAPI.get().TimeConstant(word(NotesConstants.TIMEDATE_WILDCARD), struct);
 		struct.read();
 		
 		return new JNADominoDateTime(struct);
@@ -101,7 +102,7 @@ public class JNADominoDateTime extends DefaultDominoDateTime {
 	 */
 	public static DominoDateTime createMinimumDateTime() {
 		NotesTimeDateStruct struct = NotesTimeDateStruct.newInstance();
-		NotesCAPI.get().TimeConstant(NotesConstants.TIMEDATE_MINIMUM, struct);
+		NotesCAPI.get().TimeConstant(word(NotesConstants.TIMEDATE_MINIMUM), struct);
 		struct.read();
 		
 		return new JNADominoDateTime(struct);
@@ -114,7 +115,7 @@ public class JNADominoDateTime extends DefaultDominoDateTime {
 	 */
 	public static DominoDateTime createMaximumDateTime() {
 		NotesTimeDateStruct struct = NotesTimeDateStruct.newInstance();
-		NotesCAPI.get().TimeConstant(NotesConstants.TIMEDATE_MAXIMUM, struct);
+		NotesCAPI.get().TimeConstant(word(NotesConstants.TIMEDATE_MAXIMUM), struct);
 		struct.read();
 		
 		return new JNADominoDateTime(struct);
@@ -313,16 +314,16 @@ public class JNADominoDateTime extends DefaultDominoDateTime {
 		DisposableMemory retTextBuffer = new DisposableMemory(outBufLength);
 		try {
   		while (true) {
-  			ShortByReference retTextLength = new ShortByReference();
-  			short result = NotesCAPI.get().ConvertTIMEDATEToText(intlStruct, tfmtStruct.getPointer(), struct, retTextBuffer, (short) retTextBuffer.size(), retTextLength);
-  			if (result==1037) { // "Invalid Time or Date Encountered", return empty string like Notes UI does
+  			WordByReference retTextLength = new WordByReference();
+  			STATUS result = NotesCAPI.get().ConvertTIMEDATEToText(intlStruct, tfmtStruct.getPointer(), struct, retTextBuffer, word(retTextBuffer.size()), retTextLength);
+  			if (result.getValue()==1037) { // "Invalid Time or Date Encountered", return empty string like Notes UI does
   				return ""; //$NON-NLS-1$
   			}
-  			if (result!=1033) { // "Output Buffer Overflow"
-  				NotesErrorUtils.checkResult(result);
+  			if (result.getValue()!=1033) { // "Output Buffer Overflow"
+  				result.orElseThrow();
   			}
   
-  			if (result==1033 || (retTextLength.getValue() >= retTextBuffer.size())) {
+  			if (result.getValue()==1033 || (retTextLength.getValue() >= retTextBuffer.size())) {
   				retTextBuffer.close();
   				outBufLength = outBufLength * 2;
   				retTextBuffer = new DisposableMemory(outBufLength);
@@ -361,17 +362,14 @@ public class JNADominoDateTime extends DefaultDominoDateTime {
 	public static JNADominoDateTime fromString(DominoIntlFormat intl, String dateTimeStr) {
 		Memory dateTimeStrLMBCS = NotesStringUtils.toLMBCS(dateTimeStr, true);
 		//convert method expects a pointer to the date string in memory
-		try(
-		    DisposableMemory dateTimeStrLMBCSPtr = new DisposableMemory(Native.POINTER_SIZE);
-		    DisposableMemory retTimeDateMem = new DisposableMemory(JNANotesConstants.timeDateSize);
-		) {
-	        dateTimeStrLMBCSPtr.setPointer(0, dateTimeStrLMBCS);
+		try(DisposableMemory retTimeDateMem = new DisposableMemory(JNANotesConstants.timeDateSize)) {
+		  PointerByReference dateTimeStrLMBCSPtr = new PointerByReference();
+	        dateTimeStrLMBCSPtr.setValue(dateTimeStrLMBCS);
 	        
 	        IntlFormatStruct intlStruct = intl==null ? null : intl.getAdapter(IntlFormatStruct.class);
     		NotesTimeDateStruct retTimeDate = NotesTimeDateStruct.newInstance(retTimeDateMem);
     		
-    		short result = NotesCAPI.get().ConvertTextToTIMEDATE(intlStruct, null, dateTimeStrLMBCSPtr, NotesConstants.MAXALPHATIMEDATE, retTimeDate);
-    		NotesErrorUtils.checkResult(result);
+    		NotesCAPI.get().ConvertTextToTIMEDATE(intlStruct, null, dateTimeStrLMBCSPtr, word(NotesConstants.MAXALPHATIMEDATE), retTimeDate).orElseThrow();
     		retTimeDate.read();
     		int[] innards = retTimeDate.Innards;
     		JNADominoDateTime td = new JNADominoDateTime(innards);
@@ -388,7 +386,7 @@ public class JNADominoDateTime extends DefaultDominoDateTime {
         mem.setByte(0, (byte)0);
         td.setInt(0, m_innards0);
         td.setInt(4, m_innards1);
-        NotesErrorUtils.checkResult(NotesCAPI12.get().ConvertTIMEDATEtoRFC3339Date(td, mem, (short)256));
+        NotesCAPI12.get().ConvertTIMEDATEtoRFC3339Date(td, mem, word(256)).orElseThrow();
         // ISO times are ASCII-safe, so no need to do an LMBCS conversion
         String isoTime = mem.getString(0, StandardCharsets.US_ASCII.name());
         if(isoTime.endsWith("-1Z")) {

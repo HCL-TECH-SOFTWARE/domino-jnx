@@ -16,6 +16,7 @@
  */
 package com.hcl.domino.jna.security;
 
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
 import java.lang.ref.ReferenceQueue;
 import java.text.MessageFormat;
 import java.util.Collection;
@@ -28,13 +29,13 @@ import com.hcl.domino.DominoClient.ECLType;
 import com.hcl.domino.commons.gc.APIObjectAllocations;
 import com.hcl.domino.commons.gc.IAPIObject;
 import com.hcl.domino.commons.gc.IGCDominoClient;
-import com.hcl.domino.commons.util.NotesErrorUtils;
 import com.hcl.domino.UserNamesList;
 import com.hcl.domino.data.Document;
 import com.hcl.domino.exception.ObjectDisposedException;
 import com.hcl.domino.jna.BaseJNAAPIObject;
 import com.hcl.domino.jna.data.JNADocument;
 import com.hcl.domino.jna.data.JNAUserNamesList;
+import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.Mem;
 import com.hcl.domino.jna.internal.NotesNamingUtils;
 import com.hcl.domino.jna.internal.capi.NotesCAPI;
@@ -46,7 +47,6 @@ import com.hcl.domino.security.ECLCapability;
 import com.hcl.domino.security.Ecl;
 import com.sun.jna.Pointer;
 import com.sun.jna.ptr.IntByReference;
-import com.sun.jna.ptr.ShortByReference;
 
 /**
  * JNA implementation of {@link Ecl} to read and modify the execution control list.
@@ -72,7 +72,7 @@ public class JNAEcl extends BaseJNAAPIObject<JNAEclAllocations> implements Ecl {
 	public JNAEcl(IAPIObject<?> parent, ECLType eclType, List<String> namesList) {
 		super(parent);
 		m_eclType = eclType;
-		m_namesList = NotesNamingUtils.writeNewNamesList(this, NotesNamingUtils.toCanonicalNames(namesList));
+		m_namesList = NotesNamingUtils.writeNewNamesList(this, NotesNamingUtils.toCanonicalNamesArray(namesList));
 		
 		readCapabilities();
 
@@ -103,8 +103,8 @@ public class JNAEcl extends BaseJNAAPIObject<JNAEclAllocations> implements Ecl {
 	}
 	
 	public void readCapabilities() {
-		ShortByReference retwCapabilities = new ShortByReference();
-		ShortByReference retwCapabilities2 = new ShortByReference();
+	  WordByReference retwCapabilities = new WordByReference();
+	  WordByReference retwCapabilities2 = new WordByReference();
 		IntByReference retfUserCanModifyECL = new IntByReference();
 		
 		if (m_namesList.isDisposed()) {
@@ -112,20 +112,19 @@ public class JNAEcl extends BaseJNAAPIObject<JNAEclAllocations> implements Ecl {
 		}
 		JNAUserNamesListAllocations namesListAllocations = (JNAUserNamesListAllocations) m_namesList.getAdapter(APIObjectAllocations.class);
 		
-		short result = LockUtil.lockHandle(namesListAllocations.getHandle(), (hNamesListByVal) -> {
+		LockUtil.lockHandle(namesListAllocations.getHandle(), (hNamesListByVal) -> {
 			Pointer pNamesList = Mem.OSLockObject(hNamesListByVal);
 			try {
 				return NotesCAPI.get().ECLGetListCapabilities(pNamesList,
-						m_eclType.getTypeAsShort(), retwCapabilities2, retwCapabilities2, retfUserCanModifyECL);
+						word(m_eclType), retwCapabilities2, retwCapabilities2, retfUserCanModifyECL);
 			}
 			finally {
 				Mem.OSUnlockObject(hNamesListByVal);
 			}
-		});
-		NotesErrorUtils.checkResult(result);
+		}).orElseThrow();
 		
-		int retwCapabilitiesAsInt = retwCapabilities.getValue() & 0xffff;
-		int retwCapabilities2AsInt = retwCapabilities2.getValue() & 0xffff;
+		int retwCapabilitiesAsInt = retwCapabilities.getValue();
+		int retwCapabilities2AsInt = retwCapabilities2.getValue();
 		
 		m_capabilities = toCapabilitySet(retwCapabilitiesAsInt, retwCapabilities2AsInt);
 		m_canModifyEcl = retfUserCanModifyECL.getValue()==1;
@@ -206,38 +205,35 @@ public class JNAEcl extends BaseJNAAPIObject<JNAEclAllocations> implements Ecl {
 			throw new ObjectDisposedException(doc);
 		}
 		
-		ShortByReference retwCapabilities = new ShortByReference();
-		ShortByReference retwCapabilities2 = new ShortByReference();
+		WordByReference retwCapabilities = new WordByReference();
+		WordByReference retwCapabilities2 = new WordByReference();
 
 		short wCapabilities = toBitMaskNotExtendedFlags(capabilities);
 		short wCapabilities2 = toBitMaskExtendedFlags(capabilities);
-		
-		short result;
 		
 		boolean freeCtx;
 		IntByReference rethCESCTX = new IntByReference();
 		if (doc!=null) {
 			JNADocumentAllocations docAllocations = (JNADocumentAllocations) doc.getAdapter(APIObjectAllocations.class);
 			
-			result = LockUtil.lockHandle(docAllocations.getNoteHandle(), (hNoteByVal) -> {
-				return NotesCAPI.get().CESCreateCTXFromNote(hNoteByVal, rethCESCTX);
-			});
+			LockUtil.lockHandle(docAllocations.getNoteHandle(), (hNoteByVal) ->
+				NotesCAPI.get().CESCreateCTXFromNote(hNoteByVal, rethCESCTX)
+			).orElseThrow();
 			freeCtx = true;
 		}
 		else {
-			result = NotesCAPI.get().CESGetNoSigCTX(rethCESCTX);
+			NotesCAPI.get().CESGetNoSigCTX(rethCESCTX).orElseThrow();
 			freeCtx = false;
-		}
-		NotesErrorUtils.checkResult(result);				
+		}				
 
 		try {
-			result = NotesCAPI.get().ECLUserTrustSigner(rethCESCTX.getValue(), type.getTypeAsShort(),
-					(short) (sessionOnly ? 1 : 0), wCapabilities, wCapabilities2, retwCapabilities, retwCapabilities2);
-			NotesErrorUtils.checkResult(result);
+			NotesCAPI.get().ECLUserTrustSigner(rethCESCTX.getValue(), word(type),
+					word(sessionOnly), word(wCapabilities), word(wCapabilities2), retwCapabilities, retwCapabilities2)
+			  .orElseThrow();
 
 			
-			int retwCapabilitiesAsInt = retwCapabilities.getValue() & 0xffff;
-			int retwCapabilities2AsInt = retwCapabilities2.getValue() & 0xffff;
+			int retwCapabilitiesAsInt = retwCapabilities.getValue();
+			int retwCapabilities2AsInt = retwCapabilities2.getValue();
 			
 			EnumSet<ECLCapability> set = toCapabilitySet(retwCapabilitiesAsInt, retwCapabilities2AsInt);
 

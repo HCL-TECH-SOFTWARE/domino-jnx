@@ -31,7 +31,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-
 import com.hcl.domino.DominoClient;
 import com.hcl.domino.DominoException;
 import com.hcl.domino.commons.gc.APIObjectAllocations;
@@ -40,9 +39,7 @@ import com.hcl.domino.commons.html.IHtmlApiReference;
 import com.hcl.domino.commons.html.IHtmlApiUrlTargetComponent;
 import com.hcl.domino.commons.html.ReferenceType;
 import com.hcl.domino.commons.html.TargetType;
-import com.hcl.domino.commons.util.NotesErrorUtils;
 import com.hcl.domino.commons.util.PlatformUtils;
-import com.hcl.domino.commons.util.StringUtil;
 import com.hcl.domino.data.Database;
 import com.hcl.domino.data.Database.Action;
 import com.hcl.domino.data.Document;
@@ -71,11 +68,12 @@ import com.hcl.domino.jna.internal.structs.NoteIdStruct;
 import com.hcl.domino.jna.internal.structs.NotesUniversalNoteIdStruct;
 import com.hcl.domino.misc.DominoClientDescendant;
 import com.hcl.domino.misc.NotesConstants;
+import com.hcl.domino.util.JNXStringUtil;
 import com.sun.jna.Memory;
-import com.sun.jna.Native;
 import com.sun.jna.Pointer;
 import com.sun.jna.StringArray;
 import com.sun.jna.ptr.IntByReference;
+import com.sun.jna.ptr.PointerByReference;
 
 /**
  * Implementation of {@link RichTextHTMLConverter} to render a document
@@ -98,7 +96,7 @@ public class JNARichtextHTMLConverter implements RichTextHTMLConverter, DominoCl
 	@Override
 	public Builder renderItem(Document doc, String itemName) {
 		
-		if (StringUtil.isEmpty(itemName)) {
+		if (JNXStringUtil.isEmpty(itemName)) {
 			throw new NullPointerException("Item name cannot be empty");
 		}
 		
@@ -147,7 +145,7 @@ public class JNARichtextHTMLConverter implements RichTextHTMLConverter, DominoCl
 			if(option.isEmpty()) {
 				throw new IllegalArgumentException("option cannot be empty");
 			}
-			options.add(option + "=" + StringUtil.toString(value)); //$NON-NLS-1$
+			options.add(option + "=" + JNXStringUtil.toString(value)); //$NON-NLS-1$
 			return this;
 		}
 
@@ -225,19 +223,18 @@ public class JNARichtextHTMLConverter implements RichTextHTMLConverter, DominoCl
 		IntByReference phHTML = new IntByReference();
 		phHTML.setValue(0);
 		
-		short result = NotesCAPI.get().HTMLCreateConverter(phHTML);
-		NotesErrorUtils.checkResult(result);
+		NotesCAPI.get().HTMLCreateConverter(phHTML).orElseThrow();
 		
 		int hHTML = phHTML.getValue();
 		
 		try {
 			Collection<String> options = config.options;
 			if (options != null && !options.isEmpty()) {
-				result = NotesCAPI.get().HTMLSetHTMLOptions(hHTML, new StringArray(options.toArray(new String[options.size()])));
-				NotesErrorUtils.checkResult(result);
+				NotesCAPI.get().HTMLSetHTMLOptions(hHTML, new StringArray(options.toArray(new String[options.size()])))
+				  .orElseThrow();
 			}
 			String userAgent = config.userAgent;
-			if(StringUtil.isNotEmpty(userAgent)) {
+			if(JNXStringUtil.isNotEmpty(userAgent)) {
 				Memory userAgentMem = NotesStringUtils.toLMBCS(userAgent, true);
 				NotesCAPI.get().HTMLSetProperty(hHTML, 4, userAgentMem); // TODO add enumeration for the properties
 			}
@@ -248,18 +245,18 @@ public class JNARichtextHTMLConverter implements RichTextHTMLConverter, DominoCl
 			int totalLen = LockUtil.lockHandles(jnaDbAllocations.getDBHandle(), noteHandle,
 					(hDbByVal, hNoteByVal) -> {
 						
-				short convertResult;
 				if (itemName==null) {
-					convertResult = NotesCAPI.get().HTMLConvertNote(hHTML, hDbByVal, hNoteByVal, 0, null);
+					NotesCAPI.get().HTMLConvertNote(hHTML, hDbByVal, hNoteByVal, 0, null)
+					  .orElseThrow();
 				}
 				else {
-					convertResult = NotesCAPI.get().HTMLConvertItem(hHTML, hDbByVal, hNoteByVal, itemNameMem);
+					NotesCAPI.get().HTMLConvertItem(hHTML, hDbByVal, hNoteByVal, itemNameMem)
+					  .orElseThrow();
 				}
-				NotesErrorUtils.checkResult(convertResult);
 				
 				try(DisposableMemory tLenMem = new DisposableMemory(4)) {
-    				short getPropResult = NotesCAPI.get().HTMLGetProperty(hHTML, NotesConstants.HTMLAPI_PROP_TEXTLENGTH, tLenMem);
-    				NotesErrorUtils.checkResult(getPropResult);
+    				NotesCAPI.get().HTMLGetProperty(hHTML, NotesConstants.HTMLAPI_PROP_TEXTLENGTH, tLenMem)
+    				  .orElseThrow();
     				
     				return tLenMem.getInt(0);
 				}
@@ -275,16 +272,16 @@ public class JNARichtextHTMLConverter implements RichTextHTMLConverter, DominoCl
 			ByteArrayOutputStream htmlTextLMBCSOut = new ByteArrayOutputStream();
 			
 			try(DisposableMemory textMem = new DisposableMemory(bufSize+1)) {
-				while (result==0 && iLen>0 && startOffset<totalLen) {
+				while (iLen>0 && startOffset<totalLen) {
 					len.setValue(bufSize);
 					textMem.setByte(0, (byte) 0);
 
-					result = NotesCAPI.get().HTMLGetText(hHTML, startOffset, len, textMem);
-					NotesErrorUtils.checkResult(result);
+					NotesCAPI.get().HTMLGetText(hHTML, startOffset, len, textMem)
+					      .orElseThrow();
 
 					iLen = len.getValue();
 
-					if (result==0 && iLen > 0) {
+					if (iLen > 0) {
 						textMem.read(0, bufArr, 0, iLen);
 						htmlTextLMBCSOut.write(bufArr, 0, iLen);
 
@@ -298,8 +295,8 @@ public class JNARichtextHTMLConverter implements RichTextHTMLConverter, DominoCl
 			
 			int iRefCount;
             try(DisposableMemory refCount = new DisposableMemory(4)) {
-              result=NotesCAPI.get().HTMLGetProperty(hHTML, NotesConstants.HTMLAPI_PROP_NUMREFS, refCount);
-              NotesErrorUtils.checkResult(result);
+              NotesCAPI.get().HTMLGetProperty(hHTML, NotesConstants.HTMLAPI_PROP_NUMREFS, refCount)
+                .orElseThrow();
               iRefCount = refCount.getInt(0);
             }
 
@@ -309,14 +306,14 @@ public class JNARichtextHTMLConverter implements RichTextHTMLConverter, DominoCl
 				IntByReference phRef = new IntByReference();
 				phRef.setValue(0);
 				
-				result = NotesCAPI.get().HTMLGetReference(hHTML, i, phRef);
-				NotesErrorUtils.checkResult(result);
+				NotesCAPI.get().HTMLGetReference(hHTML, i, phRef)
+				  .orElseThrow();
 				
-				try(DisposableMemory ppRef = new DisposableMemory(Native.POINTER_SIZE)) {
+				  PointerByReference ppRef = new PointerByReference();
     				int hRef = phRef.getValue();
     				
-    				result = NotesCAPI.get().HTMLLockAndFixupReference(hRef, ppRef);
-    				NotesErrorUtils.checkResult(result);
+    				NotesCAPI.get().HTMLLockAndFixupReference(hRef, ppRef)
+    				  .orElseThrow();
     				
     				try {
     					int iRefType;
@@ -327,106 +324,104 @@ public class JNARichtextHTMLConverter implements RichTextHTMLConverter, DominoCl
     					Pointer pTargets;
     					
     					//use separate structs for 64/32, because RefType uses 8 bytes on 64 and 4 bytes on 32 bit
-    					if (PlatformUtils.is64Bit()) {
-    						HtmlAPIReference64Struct htmlApiRef = HtmlAPIReference64Struct.newInstance(ppRef.getPointer(0));
-    						htmlApiRef.read();
-    						iRefType = (int) htmlApiRef.RefType;
-    						pRefText = htmlApiRef.pRefText;
-    						pFragment = htmlApiRef.pFragment;
-    						iCmdId = (int) htmlApiRef.CommandId;
-    						nTargets = htmlApiRef.NumTargets;
-    						pTargets = htmlApiRef.pTargets;
-    					}
-    					else {
-    						HtmlAPIReference32Struct htmlApiRef = HtmlAPIReference32Struct.newInstance(ppRef.getPointer(0));
-    						htmlApiRef.read();
-    						iRefType = htmlApiRef.RefType;
-    						pRefText = htmlApiRef.pRefText;
-    						pFragment = htmlApiRef.pFragment;
-    						iCmdId = htmlApiRef.CommandId;
-    						nTargets = htmlApiRef.NumTargets;
-    						pTargets = htmlApiRef.pTargets;
-    					}
-    
-    					ReferenceType refType = ReferenceType.getType(iRefType);
-    					
-    					if (refTypeFilter==null || refTypeFilter.contains(refType)) {
-    						String refText = NotesStringUtils.fromLMBCS(pRefText, -1);
-    						String fragment = NotesStringUtils.fromLMBCS(pFragment, -1);
-    						
-    						CommandId cmdId = CommandId.getCommandId(iCmdId);
-    						
-    						List<IHtmlApiUrlTargetComponent<?>> targets = new ArrayList<>(nTargets);
-    						
-    						for (int t=0; t<nTargets; t++) {
-    							Pointer pCurrTarget = pTargets.share(t * JNANotesConstants.htmlApiUrlComponentSize);
-    							HtmlApi_UrlTargetComponentStruct currTarget = HtmlApi_UrlTargetComponentStruct.newInstance(pCurrTarget);
-    							currTarget.read();
-    							
-    							int iTargetType = currTarget.AddressableType;
-    							TargetType targetType = TargetType.getType(iTargetType);
-    							
-    							Set<TargetType> targetTypeFilterForRefType = targetTypeFilter==null ? null : targetTypeFilter.get(refType);
-    							
-    							if (targetTypeFilterForRefType==null || targetTypeFilterForRefType.contains(targetType)) {
-    								switch (currTarget.ReferenceType) {
-    								case NotesConstants.URT_Name:
-    									currTarget.Value.setType(Pointer.class);
-    									currTarget.Value.read();
-    									String name = NotesStringUtils.fromLMBCS(currTarget.Value.name, -1);
-    									targets.add(new HtmlApiUrlTargetComponent<>(targetType, String.class, name));
-    									break;
-    								case NotesConstants.URT_NoteId:
-    									currTarget.Value.setType(NoteIdStruct.class);
-    									currTarget.Value.read();
-    									NoteIdStruct noteIdStruct = currTarget.Value.nid;
-    									int iNoteId = noteIdStruct.nid;
-    									targets.add(new HtmlApiUrlTargetComponent<>(targetType, Integer.class, iNoteId));
-    									break;
-    								case NotesConstants.URT_Unid:
-    									currTarget.Value.setType(NotesUniversalNoteIdStruct.class);
-    									currTarget.Value.read();
-    									NotesUniversalNoteIdStruct unidStruct = currTarget.Value.unid;
-    									unidStruct.read();
-    									String unid = unidStruct.toString();
-    									targets.add(new HtmlApiUrlTargetComponent<>(targetType, String.class, unid));
-    									break;
-    								case NotesConstants.URT_None:
-    									targets.add(new HtmlApiUrlTargetComponent<>(targetType, Object.class, null));
-    									break;
-    								case NotesConstants.URT_RepId:
-    									//TODO find out how to decode this one
-    									break;
-    								case NotesConstants.URT_Special:
-    									//TODO find out how to decode this one
-    									break;
-    								default:
-    			                      //TODO: is there anything to do
-    								}
-    							}
-    						}
-    						
-    						IHtmlApiReference newRef = new HTMLApiReference(refType, refText, fragment,
-    								cmdId, targets);
-    						references.add(newRef);
-    					}
-    				}
-    				finally {
-    					if (hRef!=0) {
-    						Mem.OSMemoryUnlock(hRef);
-    						Mem.OSMemoryFree(hRef);
-    					}
-    				}
-				}
+  					if (PlatformUtils.is64Bit()) {
+  						HtmlAPIReference64Struct htmlApiRef = HtmlAPIReference64Struct.newInstance(ppRef.getValue());
+  						htmlApiRef.read();
+  						iRefType = (int) htmlApiRef.RefType;
+  						pRefText = htmlApiRef.pRefText;
+  						pFragment = htmlApiRef.pFragment;
+  						iCmdId = (int) htmlApiRef.CommandId;
+  						nTargets = htmlApiRef.NumTargets;
+  						pTargets = htmlApiRef.pTargets;
+  					}
+  					else {
+  						HtmlAPIReference32Struct htmlApiRef = HtmlAPIReference32Struct.newInstance(ppRef.getValue());
+  						htmlApiRef.read();
+  						iRefType = htmlApiRef.RefType;
+  						pRefText = htmlApiRef.pRefText;
+  						pFragment = htmlApiRef.pFragment;
+  						iCmdId = htmlApiRef.CommandId;
+  						nTargets = htmlApiRef.NumTargets;
+  						pTargets = htmlApiRef.pTargets;
+  					}
+  
+  					ReferenceType refType = ReferenceType.getType(iRefType);
+  					
+  					if (refTypeFilter==null || refTypeFilter.contains(refType)) {
+  						String refText = NotesStringUtils.fromLMBCS(pRefText, -1);
+  						String fragment = NotesStringUtils.fromLMBCS(pFragment, -1);
+  						
+  						CommandId cmdId = CommandId.getCommandId(iCmdId);
+  						
+  						List<IHtmlApiUrlTargetComponent<?>> targets = new ArrayList<>(nTargets);
+  						
+  						for (int t=0; t<nTargets; t++) {
+  							Pointer pCurrTarget = pTargets.share(t * JNANotesConstants.htmlApiUrlComponentSize);
+  							HtmlApi_UrlTargetComponentStruct currTarget = HtmlApi_UrlTargetComponentStruct.newInstance(pCurrTarget);
+  							currTarget.read();
+  							
+  							int iTargetType = currTarget.AddressableType;
+  							TargetType targetType = TargetType.getType(iTargetType);
+  							
+  							Set<TargetType> targetTypeFilterForRefType = targetTypeFilter==null ? null : targetTypeFilter.get(refType);
+  							
+  							if (targetTypeFilterForRefType==null || targetTypeFilterForRefType.contains(targetType)) {
+  								switch (currTarget.ReferenceType) {
+  								case NotesConstants.URT_Name:
+  									currTarget.Value.setType(Pointer.class);
+  									currTarget.Value.read();
+  									String name = NotesStringUtils.fromLMBCS(currTarget.Value.name, -1);
+  									targets.add(new HtmlApiUrlTargetComponent<>(targetType, String.class, name));
+  									break;
+  								case NotesConstants.URT_NoteId:
+  									currTarget.Value.setType(NoteIdStruct.class);
+  									currTarget.Value.read();
+  									NoteIdStruct noteIdStruct = currTarget.Value.nid;
+  									int iNoteId = noteIdStruct.nid;
+  									targets.add(new HtmlApiUrlTargetComponent<>(targetType, Integer.class, iNoteId));
+  									break;
+  								case NotesConstants.URT_Unid:
+  									currTarget.Value.setType(NotesUniversalNoteIdStruct.class);
+  									currTarget.Value.read();
+  									NotesUniversalNoteIdStruct unidStruct = currTarget.Value.unid;
+  									unidStruct.read();
+  									String unid = unidStruct.toString();
+  									targets.add(new HtmlApiUrlTargetComponent<>(targetType, String.class, unid));
+  									break;
+  								case NotesConstants.URT_None:
+  									targets.add(new HtmlApiUrlTargetComponent<>(targetType, Object.class, null));
+  									break;
+  								case NotesConstants.URT_RepId:
+  									//TODO find out how to decode this one
+  									break;
+  								case NotesConstants.URT_Special:
+  									//TODO find out how to decode this one
+  									break;
+  								default:
+  			                      //TODO: is there anything to do
+  								}
+  							}
+  						}
+  						
+  						IHtmlApiReference newRef = new HTMLApiReference(refType, refText, fragment,
+  								cmdId, targets);
+  						references.add(newRef);
+  					}
+  				}
+  				finally {
+  					if (hRef!=0) {
+  						Mem.OSMemoryUnlock(hRef);
+  						Mem.OSMemoryFree(hRef);
+  					}
+  				}
 			}
 			
 			return new JNAHtmlConversionResult(doc, htmlText, references, options);
 		}
 		finally {
 			if (hHTML!=0) {
-				result = NotesCAPI.get().HTMLDestroyConverter(hHTML);
+				NotesCAPI.get().HTMLDestroyConverter(hHTML).orElseThrow();
 			}
-			NotesErrorUtils.checkResult(result);
 		}
 	}
 
@@ -743,27 +738,27 @@ public class JNARichtextHTMLConverter implements RichTextHTMLConverter, DominoCl
 		
 		IntByReference phHTML = new IntByReference();
 		
-		short result = NotesCAPI.get().HTMLCreateConverter(phHTML);
-		NotesErrorUtils.checkResult(result);
+		NotesCAPI.get().HTMLCreateConverter(phHTML)
+		  .orElseThrow();
 		
 		int hHTML = phHTML.getValue();
 		
 		try {
 			if (options != null && !options.isEmpty()) {
-				result = NotesCAPI.get().HTMLSetHTMLOptions(hHTML, new StringArray(options.toArray(new String[options.size()])));
-				NotesErrorUtils.checkResult(result);
+				NotesCAPI.get().HTMLSetHTMLOptions(hHTML, new StringArray(options.toArray(new String[options.size()])))
+				  .orElseThrow();
 			}
 
 			Memory itemNameMem = NotesStringUtils.toLMBCS(itemName, true);
 
 			
 			int totalLen = LockUtil.lockHandles(jnaDbAllocations.getDBHandle(), jnaDocAllocations.getNoteHandle(), (hDbByVal, hNoteByVal) -> {
-				short convertResult = NotesCAPI.get().HTMLConvertElement(hHTML, hDbByVal, hNoteByVal, itemNameMem, itemIndex, itemOffset);
-				NotesErrorUtils.checkResult(convertResult);
+				NotesCAPI.get().HTMLConvertElement(hHTML, hDbByVal, hNoteByVal, itemNameMem, itemIndex, itemOffset)
+				  .orElseThrow();
 				
 				try(DisposableMemory tLenMem = new DisposableMemory(4)) {
-    				short getPropResult = NotesCAPI.get().HTMLGetProperty(hHTML, NotesConstants.HTMLAPI_PROP_TEXTLENGTH, tLenMem);
-    				NotesErrorUtils.checkResult(getPropResult);
+    				NotesCAPI.get().HTMLGetProperty(hHTML, NotesConstants.HTMLAPI_PROP_TEXTLENGTH, tLenMem)
+    				  .orElseThrow();
     				
     				return tLenMem.getInt(0);
 				}
@@ -779,11 +774,11 @@ public class JNARichtextHTMLConverter implements RichTextHTMLConverter, DominoCl
 			len.setValue(NotesConstants.MAXPATH);
 			int startOffset=skip;
 			try(DisposableMemory bufMem = new DisposableMemory(NotesConstants.MAXPATH+1)) {
-    			while (result==0 && len.getValue()>0 && startOffset<totalLen) {
+    			while (len.getValue()>0 && startOffset<totalLen) {
     				len.setValue(NotesConstants.MAXPATH);
     				
-    				result = NotesCAPI.get().HTMLGetText(hHTML, startOffset, len, bufMem);
-    				NotesErrorUtils.checkResult(result);
+    				NotesCAPI.get().HTMLGetText(hHTML, startOffset, len, bufMem)
+    				  .orElseThrow();
     				
     				byte[] data = bufMem.getByteArray(0, len.getValue());
     				Action action = callback.read(data);
@@ -796,8 +791,7 @@ public class JNARichtextHTMLConverter implements RichTextHTMLConverter, DominoCl
 			}
 		}
 		finally {
-			result = NotesCAPI.get().HTMLDestroyConverter(hHTML);
-			NotesErrorUtils.checkResult(result);
+			NotesCAPI.get().HTMLDestroyConverter(hHTML).orElseThrow();
 		}
 	}
 

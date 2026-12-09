@@ -31,18 +31,17 @@ import com.hcl.domino.commons.gc.APIObjectAllocations;
 import com.hcl.domino.commons.gc.IAPIObject;
 import com.hcl.domino.commons.gc.IGCDominoClient;
 import com.hcl.domino.commons.util.NotesErrorUtils;
-import com.hcl.domino.commons.util.StringUtil;
 import com.hcl.domino.data.Document;
 import com.hcl.domino.data.DominoDateTime;
 import com.hcl.domino.data.Formula;
 import com.hcl.domino.data.FormulaAnalyzeResult;
 import com.hcl.domino.data.FormulaAnalyzeResult.FormulaAttributes;
-import com.hcl.domino.data.IAdaptable;
 import com.hcl.domino.data.ItemDataType;
 import com.hcl.domino.exception.FormulaCompilationException;
 import com.hcl.domino.exception.IncompatibleImplementationException;
 import com.hcl.domino.exception.ObjectDisposedException;
 import com.hcl.domino.jna.BaseJNAAPIObject;
+import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.ItemDecoder;
 import com.hcl.domino.jna.internal.Mem;
 import com.hcl.domino.jna.internal.capi.NotesCAPI;
@@ -51,16 +50,16 @@ import com.hcl.domino.jna.internal.gc.allocations.JNAFormulaAllocations;
 import com.hcl.domino.jna.internal.gc.handles.DHANDLE;
 import com.hcl.domino.jna.internal.gc.handles.LockUtil;
 import com.hcl.domino.misc.DominoEnumUtil;
+import com.hcl.domino.util.JNXStringUtil;
 import com.sun.jna.Pointer;
 import com.sun.jna.ptr.IntByReference;
-import com.sun.jna.ptr.ShortByReference;
 
 /**
  * Utility class to execute a Domino formula on one or more {@link Document} objects.
  * 
  * @author Karsten Lehmann
  */
-public class JNAFormula extends BaseJNAAPIObject<JNAFormulaAllocations> implements IAdaptable, Formula {
+public class JNAFormula extends BaseJNAAPIObject<JNAFormulaAllocations> implements Formula {
 	private String m_formula;
 	private Set<Disallow> m_disallowedActions;
 	
@@ -162,27 +161,27 @@ public class JNAFormula extends BaseJNAAPIObject<JNAFormulaAllocations> implemen
 		}
 		switch(type) {
 		case TYPE_TEXT: {
-			String txtVal = (String) ItemDecoder.decodeTextValue(valueDataPtr, valueDataLength, false);
+			String txtVal = (String) ItemDecoder.decodeTextValue(valueDataPtr, valueDataLength, false, 0);
 			return txtVal==null ? Collections.emptyList() : Arrays.asList((Object) txtVal);
 		}
 		case TYPE_TEXT_LIST: {
-			List<Object> textList = valueDataLength==0 ? Collections.emptyList() : ItemDecoder.decodeTextListValue(valueDataPtr, false);
+			List<Object> textList = valueDataLength==0 ? Collections.emptyList() : ItemDecoder.decodeTextListValue(valueDataPtr, false, 0);
 			return textList==null ? Collections.emptyList() : textList;
 		}
 		case TYPE_NUMBER: {
-			double numVal = ItemDecoder.decodeNumber(valueDataPtr, valueDataLength);
+			double numVal = valueDataPtr.getDouble(0);
 			return Arrays.asList((Object) Double.valueOf(numVal));
 		}
 		case TYPE_NUMBER_RANGE: {
-			List<Object> numberList = ItemDecoder.decodeNumberList(valueDataPtr, valueDataLength);
+			List<Object> numberList = ItemDecoder.decodeNumberList(valueDataPtr, valueDataLength, 0);
 			return numberList==null ? Collections.emptyList() : numberList;
 		}
 		case TYPE_TIME: {
-			DominoDateTime td = ItemDecoder.decodeTimeDateAsNotesTimeDate(valueDataPtr, valueDataLength);
+			DominoDateTime td = ItemDecoder.decodeTimeDateAsNotesTimeDate(valueDataPtr, valueDataLength, 0);
 			return td==null ? Collections.emptyList() : Arrays.asList((Object) td);
 		}
 		case TYPE_TIME_RANGE: {
-			List<Object> tdValues = ItemDecoder.decodeTimeDateListAsNotesTimeDate(valueDataPtr);
+			List<Object> tdValues = ItemDecoder.decodeTimeDateListAsNotesTimeDate(valueDataPtr, 0);
 			return tdValues==null ? Collections.emptyList() : tdValues;
 		}
 		case TYPE_UNAVAILABLE: {
@@ -259,10 +258,9 @@ public class JNAFormula extends BaseJNAAPIObject<JNAFormulaAllocations> implemen
 
 		      //NSFComputeEvaluateExt supports more than the usual 64K of formula result data
 		      final int retDWordResultLength = 1;
-		      short result = NotesCAPI.get().NSFComputeEvaluateExt(computeHdlByVal, optDocHandle, rethResult, retResultLength, retDWordResultLength,
+		      NotesCAPI.get().NSFComputeEvaluateExt(computeHdlByVal, optDocHandle, rethResult, retResultLength, retDWordResultLength,
 		          retNoteMatchesFormula, retNoteShouldBeDeleted, retNoteModified
-		          );
-					NotesErrorUtils.checkResult(result);
+		          ).orElseThrow();
 
 					return LockUtil.lockHandle(rethResult, (resultHdlByVal) -> {
 						if (resultHdlByVal==null || resultHdlByVal.isNull()) {
@@ -279,8 +277,7 @@ public class JNAFormula extends BaseJNAAPIObject<JNAFormulaAllocations> implemen
 						}
 						finally {
 							Mem.OSUnlockObject(resultHdlByVal);
-							short localResult = Mem.OSMemFree(resultHdlByVal);
-							NotesErrorUtils.checkResult(localResult);
+							Mem.OSMemFree(resultHdlByVal);
 						}
 					});
 
@@ -358,7 +355,7 @@ public class JNAFormula extends BaseJNAAPIObject<JNAFormulaAllocations> implemen
 			return ""; //$NON-NLS-1$
 		}
 		else {
-			return StringUtil.toString(result.get(0));
+			return JNXStringUtil.toString(result.get(0));
 		}
 	}
 
@@ -382,12 +379,11 @@ public class JNAFormula extends BaseJNAAPIObject<JNAFormulaAllocations> implemen
 	  
 	  return LockUtil.lockHandle(allocations.getFormulaHandle(), (hFormulaByVal) -> {
 	    IntByReference retAttributes = new IntByReference();
-	    ShortByReference retSummaryNamesOffset = new ShortByReference();
+	    WordByReference retSummaryNamesOffset = new WordByReference();
 	    
-	    short result = NotesCAPI.get().NSFFormulaAnalyze(hFormulaByVal,
+	    NotesCAPI.get().NSFFormulaAnalyze(hFormulaByVal,
 	        retAttributes,
-	        retSummaryNamesOffset);
-	    NotesErrorUtils.checkResult(result);
+	        retSummaryNamesOffset).orElseThrow();
 	    
 	    Set<FormulaAttributes> attributes = DominoEnumUtil.valuesOf(FormulaAttributes.class, retAttributes.getValue());
 	    

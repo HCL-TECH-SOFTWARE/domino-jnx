@@ -25,17 +25,18 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import com.hcl.domino.DominoException;
-import com.hcl.domino.commons.util.NotesErrorUtils;
+import com.hcl.domino.commons.data.types.StatusImpl;
 import com.hcl.domino.commons.util.PlatformUtils;
-import com.hcl.domino.commons.util.StringUtil;
 import com.hcl.domino.jna.internal.capi.INotesCAPI;
 import com.hcl.domino.jna.internal.capi.NotesCAPI;
 import com.hcl.domino.misc.NotesConstants;
 import com.hcl.domino.util.JNXStringUtil;
 import com.sun.jna.Memory;
-import com.sun.jna.Native;
 import com.sun.jna.Pointer;
 import com.sun.jna.ptr.PointerByReference;
 
@@ -45,8 +46,6 @@ import com.sun.jna.ptr.PointerByReference;
  * @author Karsten Lehmann
  */
 public class NotesStringUtils {
-	private static final String PREF_USEOSLINEBREAK = "NotesStringUtils.useOSLineDelimiter"; //$NON-NLS-1$
-	
 	//use simple cache for string-lmbcs conversion of short string
 	private static final boolean USE_STRING2LMBCS_CACHE = true;
 	//max length of each string-lmbcs cache entry in characters
@@ -63,6 +62,9 @@ public class NotesStringUtils {
 	private static LRUStringLMBCSCache m_string2LMBCSCache_NullTerminated_OriginalLinebreaks = new LRUStringLMBCSCache(MAX_STRING2LMBCS_SIZE_BYTES);
 	private static LRUStringLMBCSCache m_string2LMBCSCache_NotNullTerminated_OriginalLinebreaks = new LRUStringLMBCSCache(MAX_STRING2LMBCS_SIZE_BYTES);
 	
+	private static Map<Integer, Memory> TINY_CACHE = new ConcurrentHashMap<>();
+    private static Map<Integer, Memory> TINY_CACHE_NULL = new ConcurrentHashMap<>();
+	
 	public static void flushCache() {
 		m_string2LMBCSCache_NullTerminated_LinefeedLinebreaks.clear();
 		m_string2LMBCSCache_NotNullTerminated_LinefeedLinebreaks.clear();
@@ -70,6 +72,8 @@ public class NotesStringUtils {
 		m_string2LMBCSCache_NotNullTerminated_NullLinebreaks.clear();
 		m_string2LMBCSCache_NullTerminated_OriginalLinebreaks.clear();
 		m_string2LMBCSCache_NotNullTerminated_OriginalLinebreaks.clear();
+		TINY_CACHE.clear();
+        TINY_CACHE_NULL.clear();
 	}
 	
 	/**
@@ -81,8 +85,6 @@ public class NotesStringUtils {
 	@SuppressWarnings("unused")
 	private static void setUseOSLineDelimiter(boolean b) {
 		if (isUseOSLineDelimiter() != b) {
-//			NotesGC.setCustomValue(PREF_USEOSLINEBREAK, Boolean.valueOf(b));
-			
 			//remove all cached values that contain newlines
 			List<String> keysWithNull = m_string2LMBCSCache_NullTerminated_LinefeedLinebreaks.getKeys();
 			for (String currKey : keysWithNull) {
@@ -180,10 +182,11 @@ public class NotesStringUtils {
 		}
 		
 		int textLen = (int) in.size();
+		byte[] buf = in.getByteArray(0, textLen);
 		
 		//search for terminating null character
 		for (int i=0; i<textLen; i++) {
-			byte b = in.getByte(i);
+			byte b = buf[i];
 			if (b==0) {
 				textLen = i;
 				break;
@@ -223,14 +226,13 @@ public class NotesStringUtils {
 	 * @param numEntries number of null terminated strings
 	 * @return string list
 	 */
-	public static List<String> fromLMBCSStringList(Pointer inPtr, int numEntries) {
-		List<String> stringList = new ArrayList<>();
+	public static String[] fromLMBCSStringList(Pointer inPtr, int numEntries) {
+		String[] stringList = new String[numEntries];
 		
 		Pointer ptrStartOfString = inPtr;
-		
+
+        int currStringOffset = 0;
 		for (int i=0; i<numEntries; i++) {
-			int currStringOffset = 0;
-			
 			while(true) {
 				byte b = ptrStartOfString.getByte(currStringOffset);
 				currStringOffset++;
@@ -240,14 +242,13 @@ public class NotesStringUtils {
 			}
 			
 			String currString = fromLMBCS(ptrStartOfString, currStringOffset-1);
-			stringList.add(currString);
+			stringList[i] = currString;
 			
-			if ((i+1)<numEntries) {
-				ptrStartOfString = ptrStartOfString.share(currStringOffset);
-			}
-			else {
-				break;
-			}
+            if ((i + 1) < numEntries) {
+              ptrStartOfString = ptrStartOfString.share(currStringOffset);
+            } else {
+              break;
+            }
 		}
 		return stringList;
 	}
@@ -276,14 +277,14 @@ public class NotesStringUtils {
 		
 		// If it's compatible ASCII, return without the native call
         if(isPureAscii(data)) {
-          return new String(data, StandardCharsets.UTF_8);
+          return new String(data, StandardCharsets.US_ASCII);
         }
 		
 		int startOffset = 0;
 		
 		List<String> lines = new ArrayList<>();
 		
-		INotesCAPI api = NotesCAPI.get();
+		INotesCAPI api = NotesCAPI.get(true);
 		
 		//output buffer shared across loop runs for each line
 		DisposableMemory outBufUTF8 = null;
@@ -412,10 +413,10 @@ public class NotesStringUtils {
 		}
 		boolean useOSLineBreak = isUseOSLineDelimiter();
 		if (PlatformUtils.isWindows() && useOSLineBreak) {
-			return StringUtil.join(lines, "\r\n"); //$NON-NLS-1$
+			return JNXStringUtil.join(lines, "\r\n"); //$NON-NLS-1$
 		}
 		else {
-			return StringUtil.join(lines, "\n"); //$NON-NLS-1$
+			return JNXStringUtil.join(lines, "\n"); //$NON-NLS-1$
 		}
 	}
 	
@@ -427,35 +428,58 @@ public class NotesStringUtils {
 	 * @return decoded String
 	 */
 	public static String fromLMBCS(Pointer inPtr, int textLen) {
-		if (inPtr==null || Pointer.nativeValue(inPtr)==0 || textLen==0) {
-			return ""; //$NON-NLS-1$
-		}
-		else if (textLen==-1) {
-			textLen = getNullTerminatedLength(inPtr);
-			
-			byte[] dataArr = inPtr.getByteArray(0, textLen);
-			
-			return fromLMBCS(dataArr);
-		}
-		else {
-			//check for \0 as newline delimiter
-			byte[] dataArr = inPtr.getByteArray(0, textLen);
-			
-			return fromLMBCS(dataArr);
-		}
+	  return fromLMBCS(inPtr, textLen, 0);
 	}
+
+    /**
+     * Converts an LMBCS string to a Java String
+     * 
+     * @param inPtr pointer in memory
+     * @param textLen length of text, use -1 to let the method search for a terminating \0
+     * @param offset the offset within the pointer to read from
+     * @return decoded String
+     */
+    public static String fromLMBCS(Pointer inPtr, int textLen, int offset) {
+        if (inPtr==null || Pointer.nativeValue(inPtr)==0 || textLen==0) {
+            return ""; //$NON-NLS-1$
+        }
+        else if (textLen==-1) {
+            textLen = getNullTerminatedLength(inPtr);
+            
+            byte[] dataArr = inPtr.getByteArray(offset, textLen);
+            
+            return fromLMBCS(dataArr);
+        }
+        else {
+            //check for \0 as newline delimiter
+            byte[] dataArr = inPtr.getByteArray(offset, textLen);
+            
+            return fromLMBCS(dataArr);
+        }
+    }
 	
-	public static String fromLMBCS(ByteBuffer buf, int offset) {
-		// Check if it's a native pointer and use it directly
-		try {
-			Pointer ptr = Native.getDirectBufferPointer(buf);
-			return fromLMBCS(ptr.share(offset), buf.remaining()-offset);
-		} catch(IllegalArgumentException e) {
-			byte[] data = new byte[buf.remaining()-offset];
-			buf.get(data);
-			return fromLMBCS(data);
-		}
-	}
+    public static String fromLMBCS(ByteBuffer buf, int textLen) {
+      if(textLen == 0) {
+        return "";
+      }
+      int pos = buf.position();
+      int len = textLen > -1 ? textLen : buf.remaining();
+      byte[] data = new byte[len];
+      buf.get(data);
+      buf.position(pos);
+      
+      // If -1 was requested, chop it down to the first null
+      if(textLen == -1) {
+        for(int i = 0; i < data.length; i++) {
+          if(data[i] == 0) {
+            data = Arrays.copyOf(data, i);
+            break;
+          }
+        }
+      }
+      
+      return fromLMBCS(data);
+    }
 	
 	/**
 	 * Converts a string to LMBCS format
@@ -564,6 +588,25 @@ public class NotesStringUtils {
 			}
 		}
 		
+		// skip cache and native calls for tiny ASCII
+		if(inStr.length() < 64) {
+		  byte[] data = inStr.getBytes(StandardCharsets.UTF_8);
+		  if(isPureAscii(data)) {
+		    int cacheKey = Arrays.hashCode(data);
+		    Map<Integer, Memory> cache = addNull ? TINY_CACHE_NULL : TINY_CACHE;
+		    Memory mem = cache.get(cacheKey);
+		    if(mem == null) {
+		      mem = new Memory(data.length + (addNull ? 1 : 0));
+              mem.write(0, data, 0, data.length);
+              if (addNull) {
+                mem.setByte(data.length, (byte) 0);
+              }
+              cache.put(cacheKey, mem);
+		    }
+		    return mem;
+		  }
+		}
+		
 		LRUStringLMBCSCache cacheToUse;
 		
 		if (!noCache) {
@@ -608,14 +651,21 @@ public class NotesStringUtils {
 		}
 
 		boolean inStrHasLinebreaks;
-		String[] lines;
-		if (inStr.contains("\n") && lineBreakConversion != LineBreakConversion.ORIGINAL) { //$NON-NLS-1$
-			lines = inStr.split("\\r?\\n", -1); //$NON-NLS-1$
+		List<String> lines;
+		if (inStr.indexOf('\n') > -1 && lineBreakConversion != LineBreakConversion.ORIGINAL) { //$NON-NLS-1$
+		  lines = new ArrayList<>();
+		  JNXStringUtil.splitString(inStr, '\n', true, lines);
+		  for(int i = 0; i < lines.size(); i++) {
+		    String line = lines.get(i);
+		    int lineLen = line.length();
+		    if(lineLen > 0 && line.charAt(lineLen-1) == '\r') {
+		      lines.set(i, line.substring(0, lineLen-1));
+		    }
+		  }
 			inStrHasLinebreaks = true;
 		}
 		else {
-			lines = new String[1];
-			lines[0] = inStr;
+			lines = Collections.singletonList(inStr);
 			inStrHasLinebreaks = false;
 		}
 		
@@ -626,7 +676,7 @@ public class NotesStringUtils {
 		DisposableMemory inputBufUTF8 = null;
 		DisposableMemory outputBufLMBCS = null;
 		try {
-			for (int i=0; i<lines.length; i++) {
+			for (int i=0; i<lines.size(); i++) {
 				if (inStrHasLinebreaks && i>0) {
 					if (lineBreakConversion == LineBreakConversion.NULL) {
 						//replace line breaks with null characters
@@ -642,32 +692,33 @@ public class NotesStringUtils {
 					}
 				}
 				
-				if (lines[i].length() == 0) {
+				String line = lines.get(i);
+				if (line.length() == 0) {
 					continue;
 				}
 				
 				//check if string only contains ascii characters that map 1:1 to LMBCS;
 				//in this case we can skip the OSTranslate call
 				boolean isPureAscii = true;
-				for (int x=0; x<lines[i].length(); x++) {
-					char c = lines[i].charAt(x);
+				for (int x=0; x<line.length(); x++) {
+					char c = line.charAt(x);
 					if (c <= 0x1f || c >= 0x80) {
 						isPureAscii = false;
 						break;
 					}
 				}
 				
-				byte[] lineDataAsUTF8 = lines[i].getBytes(StandardCharsets.UTF_8);
+				byte[] lineDataAsUTF8 = line.getBytes(StandardCharsets.UTF_8);
 				
 				if (isPureAscii) {
 					try {
 						bOut.write(lineDataAsUTF8);
 					} catch (IOException e) {
-						throw new DominoException(0, "Error writing to temporary byte stream", e);
+						throw new DominoException(StatusImpl.NOERROR, "Error writing to temporary byte stream", e);
 					}
 				}
 				else {
-					int worstCaseLMBCSLength = 3 * lines[i].length();
+					int worstCaseLMBCSLength = 3 * line.length();
 					
 					if (inputBufUTF8!=null && inputBufUTF8.size() < lineDataAsUTF8.length) {
 						inputBufUTF8.close();
@@ -710,7 +761,7 @@ public class NotesStringUtils {
 							try {
 								bOut.write(data);
 							} catch (IOException e) {
-								throw new DominoException(0, "Error writing to temporary byte stream", e);
+								throw new DominoException(StatusImpl.NOERROR, "Error writing to temporary byte stream", e);
 							}
 							break;
 						}
@@ -833,19 +884,19 @@ public class NotesStringUtils {
 	 */
 	public static void unidToPointer(String unidStr, Pointer target) {
 		try {
-			int fileInnards1 = (int) (Long.parseLong(unidStr.substring(0,8), 16) & 0xffffffff);
-			int fileInnards0 = (int) (Long.parseLong(unidStr.substring(8,16), 16) & 0xffffffff);
+	        int fileInnards1 = (int)JNXStringUtil.parseHex(unidStr, 0, 8);
+	        int fileInnards0 = (int)JNXStringUtil.parseHex(unidStr, 8, 16);
 
-			int noteInnards1 = (int) (Long.parseLong(unidStr.substring(16,24), 16) & 0xffffffff);
-			int noteInnards0 = (int) (Long.parseLong(unidStr.substring(24,32), 16) & 0xffffffff);
+	        int noteInnards1 = (int)JNXStringUtil.parseHex(unidStr, 16, 24);
+	        int noteInnards0 = (int)JNXStringUtil.parseHex(unidStr, 24, 32);
 
 			target.setInt(0, fileInnards0);
-			target.share(4).setInt(0, fileInnards1);
-			target.share(8).setInt(0, noteInnards0);
-			target.share(12).setInt(0, noteInnards1);
+			target.setInt(4, fileInnards1);
+            target.setInt(8, noteInnards0);
+            target.setInt(12, noteInnards1);
 		}
 		catch (Exception e) {
-			throw new DominoException(0, format("Could not convert UNID to memory: {0}", unidStr), e);
+			throw new DominoException(StatusImpl.NOERROR, format("Could not convert UNID to memory: {0}", unidStr), e);
 		}
 	}
 	
@@ -862,17 +913,17 @@ public class NotesStringUtils {
 	 * @param fileName filename of the Domino database you with to access, relative to the data directory
 	 * @return fully qualified network path
 	 */
-	public static String osPathNetConstruct(String portName, String serverName, String fileName) {
-		Memory portNameMem = toLMBCS(portName, true);
-		Memory serverNameMem = toLMBCS(serverName, true);
-		Memory fileNameMem = toLMBCS(fileName, true);
-		
-		try(DisposableMemory retPathMem = new DisposableMemory(NotesConstants.MAXPATH)) {
-		  short result = NotesCAPI.get().OSPathNetConstruct(portNameMem, serverNameMem, fileNameMem, retPathMem);
-  		NotesErrorUtils.checkResult(result);
-  		return fromLMBCS(retPathMem, getNullTerminatedLength(retPathMem));
-		}
-	}
+    public static String osPathNetConstruct(String portName, String serverName, String fileName) {
+      Memory portNameMem = toLMBCS(portName, true);
+      Memory serverNameMem = toLMBCS(serverName, true);
+      Memory fileNameMem = toLMBCS(fileName, true);
+
+      try (DisposableMemory retPathMem = new DisposableMemory(NotesConstants.MAXPATH)) {
+        NotesCAPI.get().OSPathNetConstruct(portNameMem, serverNameMem, fileNameMem, retPathMem)
+            .orElseThrow();
+        return fromLMBCS(retPathMem, getNullTerminatedLength(retPathMem));
+      }
+    }
 
 	/**
 	 * Given a fully-qualified network path to a Domino database file, this function breaks it
@@ -898,8 +949,8 @@ public class NotesStringUtils {
   		DisposableMemory retFileNameMem = new DisposableMemory(NotesConstants.MAXPATH)) {
 		
   		Memory pathNameMem = toLMBCS(pathName, true);
-  		short result = NotesCAPI.get().OSPathNetParse(pathNameMem, retPortNameMem, retServerNameMem, retFileNameMem);
-  		NotesErrorUtils.checkResult(result);
+  		NotesCAPI.get().OSPathNetParse(pathNameMem, retPortNameMem, retServerNameMem, retFileNameMem)
+  		  .orElseThrow();
   		
   		String portName = fromLMBCS(retPortNameMem, getNullTerminatedLength(retPortNameMem));
   		String serverName = fromLMBCS(retServerNameMem, getNullTerminatedLength(retServerNameMem));
@@ -916,8 +967,8 @@ public class NotesStringUtils {
 	 * @return replica id (16 character hex string)
 	 */
 	public static String innardsToReplicaId(int[] innards) {
-		return StringUtil.pad(Integer.toHexString(innards[1]).toUpperCase(), 8, '0', false) +
-				StringUtil.pad(Integer.toHexString(innards[0]).toUpperCase(), 8, '0', false);
+		return JNXStringUtil.pad(Integer.toHexString(innards[1]).toUpperCase(), 8, '0', false) +
+		    JNXStringUtil.pad(Integer.toHexString(innards[0]).toUpperCase(), 8, '0', false);
 	}
 
 	/**
@@ -936,8 +987,8 @@ public class NotesStringUtils {
 		}
 		
 		int[] innards = new int[2];
-		innards[1] = (int) (Long.parseLong(replicaId.substring(0,8), 16) & 0xffffffff);
-		innards[0] = (int) (Long.parseLong(replicaId.substring(8), 16) & 0xffffffff);
+		innards[1] = (int)JNXStringUtil.parseHex(replicaId, 0, 8);
+		innards[0] = (int)JNXStringUtil.parseHex(replicaId, 8, 16);
 		
 		return innards;
 	}

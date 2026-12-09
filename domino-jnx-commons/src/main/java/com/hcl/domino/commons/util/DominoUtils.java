@@ -16,16 +16,35 @@
  */
 package com.hcl.domino.commons.util;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.security.AccessController;
 import java.security.PrivilegedAction;
 import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumSet;
 import java.util.Objects;
-
+import java.util.Set;
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
+import org.xml.sax.SAXException;
 import com.hcl.domino.commons.gc.APIObjectAllocations;
 import com.hcl.domino.commons.gc.CAPIGarbageCollector;
+import com.hcl.domino.data.DocumentClass;
+import com.hcl.domino.misc.DominoEnumUtil;
+import com.hcl.domino.misc.NotesConstants;
+import com.hcl.domino.util.JNXStringUtil;
 
 public enum DominoUtils {
   ;
+  
+  private static final Set<DocumentClass> DOCCLASS_NONE = Collections.unmodifiableSet(EnumSet.of(DocumentClass.NONE));
+  private static final Set<DocumentClass> DOCCLASS_DATA = Collections.unmodifiableSet(EnumSet.of(DocumentClass.DATA, DocumentClass.DOCUMENT));
+  private static final Set<DocumentClass> DOCCLASS_FORM = Collections.unmodifiableSet(EnumSet.of(DocumentClass.FORM));
+  private static final Set<DocumentClass> DOCCLASS_VIEW = Collections.unmodifiableSet(EnumSet.of(DocumentClass.VIEW));
 
   /**
    * Checkes the provided boolean-type Java property and environment value,
@@ -39,14 +58,14 @@ public enum DominoUtils {
    * @since 1.0.18
    */
   public static boolean checkBooleanProperty(final String propertyName, final String envVarName) {
-    if (StringUtil.isNotEmpty(propertyName)) {
+    if (JNXStringUtil.isNotEmpty(propertyName)) {
       final String propValString = AccessController.doPrivileged((PrivilegedAction<String>) () -> System.getProperty(propertyName));
       final boolean propVal = "true".equalsIgnoreCase(propValString) || "1".equalsIgnoreCase(propValString); //$NON-NLS-1$ //$NON-NLS-2$
       if (propVal) {
         return true;
       }
     }
-    if (StringUtil.isNotEmpty(envVarName)) {
+    if (JNXStringUtil.isNotEmpty(envVarName)) {
       final String envValString = AccessController.doPrivileged((PrivilegedAction<String>) () -> System.getenv(envVarName));
       final boolean envVal = "true".equalsIgnoreCase(envValString) || "1".equalsIgnoreCase(envValString); //$NON-NLS-1$ //$NON-NLS-2$
       if (envVal) {
@@ -256,5 +275,37 @@ public enum DominoUtils {
     int copyLen = Math.min(source.length, dest.length);
     System.arraycopy(source, 0, dest, 0, copyLen);
     Arrays.fill(dest, copyLen, dest.length, (byte)0);
+  }
+
+  /**
+   * Parses the provided XML string into a DOM Document object.
+   * 
+   * @param xml the string representing the XML document
+   * @return a {@link org.w3c.dom.Document Document} parsed from the string
+   * @throws ParserConfigurationException if there is a problem creating the DOM
+   *         parser
+   * @throws SAXException if there is a problem parsing the
+   *         provided string
+   * @since 1.0.24
+   */
+  public static org.w3c.dom.Document parseXml(String xml)
+      throws ParserConfigurationException, SAXException {
+    DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+    DocumentBuilder builder = factory.newDocumentBuilder();
+    try (InputStream is = new ByteArrayInputStream(xml.getBytes())) {
+      return builder.parse(is);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+  
+  public static Set<DocumentClass> getDocumentClasses(int noteClassMask) {
+    switch(noteClassMask) {
+      case 0: return DOCCLASS_NONE;
+      case NotesConstants.NOTE_CLASS_DATA: return DOCCLASS_DATA;
+      case NotesConstants.NOTE_CLASS_FORM: return DOCCLASS_FORM;
+      case NotesConstants.NOTE_CLASS_VIEW: return DOCCLASS_VIEW;
+      default: return DominoEnumUtil.valuesOf(DocumentClass.class, noteClassMask);
+    }
   }
 }

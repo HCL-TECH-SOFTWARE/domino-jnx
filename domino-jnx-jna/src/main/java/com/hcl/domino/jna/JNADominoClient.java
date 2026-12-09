@@ -16,11 +16,11 @@
  */
 package com.hcl.domino.jna;
 
-import static com.hcl.domino.commons.util.NotesErrorUtils.checkResult;
-
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.security.AccessController;
 import java.security.PrivilegedAction;
 import java.text.MessageFormat;
@@ -60,6 +60,8 @@ import com.hcl.domino.commons.NotYetImplementedException;
 import com.hcl.domino.commons.constants.CopyDatabase;
 import com.hcl.domino.commons.data.DefaultDominoDateRange;
 import com.hcl.domino.commons.data.DefaultModificationTimePair;
+import com.hcl.domino.commons.data.types.StatusImpl;
+import com.hcl.domino.commons.data.types.TypedConstants;
 import com.hcl.domino.commons.gc.APIObjectAllocations;
 import com.hcl.domino.commons.gc.CAPIGarbageCollector;
 import com.hcl.domino.commons.gc.IAPIObject;
@@ -68,7 +70,6 @@ import com.hcl.domino.commons.gc.IGCDominoClient;
 import com.hcl.domino.commons.server.DefaultServerPingInfo;
 import com.hcl.domino.commons.util.DominoUtils;
 import com.hcl.domino.commons.util.NotesErrorUtils;
-import com.hcl.domino.commons.util.StringUtil;
 import com.hcl.domino.data.CompactMode;
 import com.hcl.domino.data.Database;
 import com.hcl.domino.data.Database.ReplicateOption;
@@ -82,6 +83,8 @@ import com.hcl.domino.data.DominoUniversalNoteId;
 import com.hcl.domino.data.Formula;
 import com.hcl.domino.data.IAdaptable;
 import com.hcl.domino.data.ModificationTimePair;
+import com.hcl.domino.data.types.STATUS;
+import com.hcl.domino.data.types.WORD;
 import com.hcl.domino.dbdirectory.DbDirectory;
 import com.hcl.domino.dxl.DxlExporter;
 import com.hcl.domino.dxl.DxlImporter;
@@ -137,6 +140,7 @@ import com.hcl.domino.jna.person.JNAPerson;
 import com.hcl.domino.jna.runtime.JNADominoRuntime;
 import com.hcl.domino.jna.security.JNAEcl;
 import com.hcl.domino.jna.utils.JNADominoUtils;
+import com.hcl.domino.jna.utils.ThreadBuffers;
 import com.hcl.domino.mime.MimeReader;
 import com.hcl.domino.mime.MimeWriter;
 import com.hcl.domino.misc.DominoEnumUtil;
@@ -152,6 +156,7 @@ import com.hcl.domino.security.AclFlag;
 import com.hcl.domino.security.AclLevel;
 import com.hcl.domino.security.Ecl;
 import com.hcl.domino.server.ServerPingInfo;
+import com.hcl.domino.util.JNXStringUtil;
 import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 import com.sun.jna.ptr.DoubleByReference;
@@ -198,11 +203,11 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
     Integer queueFlushThreshold = AccessController.doPrivileged((PrivilegedAction<Integer>) () -> {
       String str = System.getProperty(PROP_DEFAULTQUEUEFLUSH);
 
-      if (StringUtil.isEmpty(str)) {
+      if (JNXStringUtil.isEmpty(str)) {
         str = System.getenv(ENV_DEFAULTQUEUEFLUSH);
       }
 
-      if (!StringUtil.isEmpty(str)) {
+      if (!JNXStringUtil.isEmpty(str)) {
         try {
           return Integer.valueOf(str);
         } catch (NumberFormatException e) {
@@ -223,7 +228,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
         CAPIGarbageCollector.getReferenceQueueForClient(this));
 
     String credUser = builder.getCredUser();
-    if (StringUtil.isNotEmpty(credUser)) {
+    if (JNXStringUtil.isNotEmpty(credUser)) {
       try {
         m_effectiveUserName = validateCredentials(builder.getCredServer(), builder.getCredUser(),
             builder.getCredPassword());
@@ -259,7 +264,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
     if (m_effectiveUserName == null) {
       if (m_builderIsAsId) {
         m_effectiveUserName = getIDUserName();
-      } else if (!StringUtil.isEmpty(m_builderUserName)) {
+      } else if (!JNXStringUtil.isEmpty(m_builderUserName)) {
         m_effectiveUserName = NotesNamingUtils.toCanonicalName(m_builderUserName);
       } else if (!m_builderNamesList.isEmpty()) {
         m_effectiveUserName =
@@ -281,7 +286,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
 
     if (!m_builderNamesList.isEmpty()) {
       // special case where the full usernameslist is already provided
-      namesList = NotesNamingUtils.writeNewNamesList(this, m_builderNamesList);
+      namesList = NotesNamingUtils.writeNewNamesList(this, m_builderNamesList.toArray(new String[m_builderNamesList.size()]));
     } else {
       namesList = NotesNamingUtils.buildNamesList(this, server, getEffectiveUserName());
     }
@@ -318,20 +323,9 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
 
   @Override
   public String getIDUserName() {
-    try(DisposableMemory retUserNameMem = new DisposableMemory(NotesConstants.MAXUSERNAME + 1)) {
-
-      checkResult(NotesCAPI.get().SECKFMGetUserName(retUserNameMem));
-  
-      int userNameLength = 0;
-      for (int i = 0; i < retUserNameMem.size(); i++) {
-        userNameLength = i;
-        if (retUserNameMem.getByte(i) == 0) {
-          break;
-        }
-      }
-  
-      return NotesStringUtils.fromLMBCS(retUserNameMem, userNameLength);
-    }
+    ByteBuffer retUserNameMem = ThreadBuffers.BUFFER_USERNAME.get();
+    NotesCAPI.get().SECKFMGetUserName(retUserNameMem).orElseThrow();
+    return NotesStringUtils.fromLMBCS(retUserNameMem, -1);
   }
 
   @Override
@@ -359,7 +353,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
       boolean initDesign,
       Encryption encryption, DatabaseClass dbClass) {
 
-    if (StringUtil.isEmpty(filePath)) {
+    if (JNXStringUtil.isEmpty(filePath)) {
       throw new IllegalArgumentException("filePath cannot be empty");
     }
     String serverName = paramServerName;
@@ -388,15 +382,12 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
 
     byte encryptStrengthByte = (byte) (encryption.getValue() & 0xff);
 
-    short dbClassShort = dbClass.getValue();
     short optionsShort =
         NotesConstants.DBCREATE_FORM_BUCKET_OPT | NotesConstants.DBCREATE_LARGE_UNKTABLE;
     if (encryptStrengthByte != 0) {
       optionsShort |= NotesConstants.DBCREATE_LOCALSECURITY;
     }
     final short fOptionsShort = optionsShort;
-
-    DisposableMemory path = JNADominoUtils.constructNetPath(this, serverName, filePath);
 
     JNAUserNamesListAllocations namesListAllocations = userNamesList != null
         ? (JNAUserNamesListAllocations) userNamesList.getAdapter(APIObjectAllocations.class)
@@ -406,30 +397,33 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
 
     DbOptionsStruct.ByValue defaultDbOptionsByVal = DbOptionsStruct.newInstanceByVal();
 
-    checkResult(LockUtil.lockHandle(
-        namesListAllocations == null ? null : namesListAllocations.getHandle(), (hNamesList) -> {
-          return NotesCAPI.get().NSFDbCreateExtended4(path, dbClassShort, forceCreation,
-              fOptionsShort,
-              options2, encryptStrengthByte, 0, (Memory) null, (Memory) null,
-              (short) 0, (short) 0, defaultDbOptionsByVal, hNamesList, (DHANDLE.ByValue) null);
-        }));
-
-    // create ACL
-    HANDLE.ByReference rethDb = HANDLE.newInstanceByReference();
-    checkResult(NotesCAPI.get().NSFDbOpen(path, rethDb));
+    HANDLE.ByReference rethDb;
+    try(DisposableMemory path = JNADominoUtils.constructNetPath(serverName, filePath)) {
+      LockUtil.lockHandle(
+          namesListAllocations == null ? null : namesListAllocations.getHandle(), (hNamesList) -> {
+            return NotesCAPI.get().NSFDbCreateExtended4(path, word(dbClass), forceCreation,
+                word(fOptionsShort),
+                options2, encryptStrengthByte, 0, (Memory) null, (Memory) null,
+                word(0), word(0), defaultDbOptionsByVal, hNamesList, (DHANDLE.ByValue) null);
+          }).orElseThrow();
+  
+      // create ACL
+      rethDb = HANDLE.newInstanceByReference();
+      NotesCAPI.get().NSFDbOpen(path, rethDb).orElseThrow();
+    }
 
     LockUtil.lockHandle(rethDb, (rethDbByVal) -> {
       try {
         DHANDLE.ByReference rethACL = DHANDLE.newInstanceByReference();
-        checkResult(NotesCAPI.get().ACLCreate(rethACL));
+        NotesCAPI.get().ACLCreate(rethACL).orElseThrow();
 
-        checkResult(LockUtil.lockHandle(rethACL, (rethACLByVal) -> {
-          return NotesCAPI.get().NSFDbStoreACL(rethDbByVal, rethACLByVal, 0, (short) 1);
-        }));
+        LockUtil.lockHandle(rethACL, (rethACLByVal) ->
+          NotesCAPI.get().NSFDbStoreACL(rethDbByVal, rethACLByVal, 0, word(1))
+        ).orElseThrow();
 
         return 0;
       } finally {
-        checkResult(NotesCAPI.get().NSFDbClose(rethDbByVal));
+        NotesCAPI.get().NSFDbClose(rethDbByVal).orElseThrow();
       }
     });
 
@@ -598,18 +592,12 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
     // Open the source database to account for odd cases (e.g. shared data directories)
     Database sourceDb = getParentDominoClient().openDatabase(sourceServerName, sourceFilePath);
 
-    DisposableMemory fullPathTargetMem =
-        JNADominoUtils.constructNetPath(this, targetServerName, targetFilePath);
-    DisposableMemory fullPathSourceMem =
-        JNADominoUtils.constructNetPath(this, sourceDb.getServer(), sourceDb.getRelativeFilePath());
 
     short noteClassToCopy = docClassesToCopy == null ? NotesConstants.NOTE_CLASS_ALL
         : DominoEnumUtil.toBitField(DocumentClass.class, docClassesToCopy);
 
     int createCopyFlags = CopyDatabase.toBitMask(copyFlags);
     createCopyFlags |= NotesConstants.DBCOPY_DEST_IS_NSF;
-
-    short result;
 
     JNAUserNamesList namesListForDbCreate;
     if (namesList == null) {
@@ -619,13 +607,18 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
     }
     JNAUserNamesList fNamesListForDbCreate = namesListForDbCreate;
 
-    short maxFileSizeInMB = (short) ((maxFileSize / (1024 * 1024)) & 0xffff);
+    WORD maxFileSizeInMB = word(maxFileSize / (1024 * 1024));
 
     HANDLE.ByReference rethNewDb = HANDLE.newInstanceByReference();
 
-    result = NotesCAPI.get().NSFDbCreateAndCopyExtended(fullPathSourceMem, fullPathTargetMem,
-        noteClassToCopy, maxFileSizeInMB, createCopyFlags, null, rethNewDb);
-    checkResult(result);
+    try (
+      DisposableMemory fullPathTargetMem = JNADominoUtils.constructNetPath(targetServerName, targetFilePath);
+      DisposableMemory fullPathSourceMem = JNADominoUtils.constructNetPath(sourceDb.getServer(), sourceDb.getRelativeFilePath())
+    ) {
+      NotesCAPI.get().NSFDbCreateAndCopyExtended(fullPathSourceMem, fullPathTargetMem,
+          word(noteClassToCopy), maxFileSizeInMB, createCopyFlags, null, rethNewDb)
+          .orElseThrow();
+    }
 
     return new JNADatabase(this, new IAdaptable() {
 
@@ -646,8 +639,8 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
   @Override
   public Database openDatabase(String path, Set<OpenDatabase> options) {
     String[] resolvedServerAndPath = resolveDbPath(path);
-    if (StringUtil.isEmpty(resolvedServerAndPath[1])) {
-      throw new DominoException(0,
+    if (JNXStringUtil.isEmpty(resolvedServerAndPath[1])) {
+      throw new DominoException(StatusImpl.NOERROR,
           MessageFormat.format("Unable to find database for path {0}", path));
     }
 
@@ -673,17 +666,17 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
         try(DisposableMemory retPathNameMem = new DisposableMemory(NotesConstants.MAXPATH)) {
           JNADatabaseAllocations dbAllocations =
               (JNADatabaseAllocations) dir.getAdapter(APIObjectAllocations.class);
-          short result = LockUtil.lockHandle(dbAllocations.getDBHandle(), (hDirByVal) -> {
-            return NotesCAPI.get().NSFDbLocateByReplicaID(hDirByVal, replicaIdStruct,
-                retPathNameMem, (short) (NotesConstants.MAXPATH & 0xffff));
-          });
+          STATUS result = LockUtil.lockHandle(dbAllocations.getDBHandle(), (hDirByVal) ->
+            NotesCAPI.get().NSFDbLocateByReplicaID(hDirByVal, replicaIdStruct,
+                retPathNameMem, TypedConstants.MAXPATH)
+          );
 
-          if (result == 259) {
+          if (result.getMaskedValue() == 259) {
             throw new DominoException(result, MessageFormat.format(
                 "No database found on server ''{0}'' for replica id {1}", serverName, filePath));
           }
 
-          checkResult(result);
+          result.orElseThrow();
 
           String retPathName = NotesStringUtils.fromLMBCS(retPathNameMem, -1);
           if (retPathName == null || retPathName.length() == 0) {
@@ -724,7 +717,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
       mailFileFormula.dispose();
     }
 
-    if (StringUtil.isEmpty(mailFile)) {
+    if (JNXStringUtil.isEmpty(mailFile)) {
       return Optional.empty();
     }
 
@@ -733,7 +726,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
 
   @Override
   public void deleteDatabase(final String paramServerName, final String filePath) {
-    if (StringUtil.isEmpty(filePath)) {
+    if (JNXStringUtil.isEmpty(filePath)) {
       throw new IllegalArgumentException("filePath cannot be empty");
     }
     String serverName = paramServerName;
@@ -742,8 +735,9 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
     }
     serverName = NotesNamingUtils.toCanonicalName(serverName);
 
-    DisposableMemory path = JNADominoUtils.constructNetPath(this, serverName, filePath);
-    checkResult(NotesCAPI.get().NSFDbDelete(path));
+    try(DisposableMemory path = JNADominoUtils.constructNetPath(serverName, filePath)) {
+      NotesCAPI.get().NSFDbDelete(path).orElseThrow();
+    }
   }
 
   @Override
@@ -950,7 +944,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
     ldap.bVerifyRemoteSrvCert = verifyRemoteServerCert;
     ldap.wPort = port;
     ldap.write();
-    NotesErrorUtils.checkResult(NotesCAPI.get().VerifyLDAPConnection(ldap));
+    NotesCAPI.get().VerifyLDAPConnection(ldap).orElseThrow();
   }
 
   @Override
@@ -997,7 +991,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
           try {
             bOut.write(currFileNameMem.getByteArray(0, (int) currFileNameMem.size()));
           } catch (IOException e) {
-            throw new DominoException(0, "Error writing file list to memory", e);
+            throw new DominoException(StatusImpl.NOERROR, "Error writing file list to memory", e);
           }
         }
       }
@@ -1008,27 +1002,24 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
 
     int optionsInt = DominoEnumUtil.toBitField(ReplicateOption.class, options);
 
-    short result;
     if (progressListener != null) {
       final int fNumFiles = numFiles;
       final DisposableMemory fFileListMem = fileListMem;
 
       try {
         JNASignalHandlerUtil.runWithReplicationStateTracking(() -> {
-          short result1 = NotesCAPI.get().ReplicateWithServerExt(null, serverNameMem, optionsInt,
-              (short) (fNumFiles & 0xffff),
-              fFileListMem, extendedOptions, retStatsStruct);
-          checkResult(result1);
+          NotesCAPI.get().ReplicateWithServerExt(null, serverNameMem, optionsInt,
+              word(fNumFiles),
+              fFileListMem, extendedOptions, retStatsStruct).orElseThrow();
           return null;
         }, progressListener);
       } catch (Exception e) {
         throw new DominoException("Error replicating with state tracking", e);
       }
     } else {
-      result = NotesCAPI.get().ReplicateWithServerExt(null, serverNameMem, optionsInt,
-          (short) (numFiles & 0xffff),
-          fileListMem, extendedOptions, retStatsStruct);
-      checkResult(result);
+      NotesCAPI.get().ReplicateWithServerExt(null, serverNameMem, optionsInt,
+          word(numFiles),
+          fileListMem, extendedOptions, retStatsStruct).orElseThrow();
     }
 
     retStatsStruct.read();
@@ -1066,7 +1057,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
     Memory pPortName = NotesStringUtils.toLMBCS(portName, true);
     DHANDLE.ByReference hServerTextList = DHANDLE.newInstanceByReference();
 
-    checkResult(NotesCAPI.get().NSGetServerList(pPortName, hServerTextList));
+    NotesCAPI.get().NSGetServerList(pPortName, hServerTextList).orElseThrow();
     if (hServerTextList.isNull()) {
       return Collections.emptyList();
     }
@@ -1105,8 +1096,8 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
     DHANDLE.ByReference hChanges = DHANDLE.newInstanceByReference();
     NotesTimeDateStruct.ByReference nextSinceTime = NotesTimeDateStruct.newInstanceByReference();
 
-    checkResult(NotesCAPI.get().NSFGetChangedDBs(pServerName, sinceStruct, changesSize, hChanges,
-        nextSinceTime));
+    NotesCAPI.get().NSFGetChangedDBs(pServerName, sinceStruct, changesSize, hChanges,
+        nextSinceTime).orElseThrow();
     nextSinceTime.read();
 
     return LockUtil.lockHandle(hChanges, hChangesVal -> {
@@ -1157,13 +1148,13 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
   public String validateCredentials(String serverName, String userName, String password)
       throws NameNotFoundException, AuthenticationNotSupportedException, AuthenticationException {
 
-    if (StringUtil.isEmpty(userName)) {
+    if (JNXStringUtil.isEmpty(userName)) {
       throw new IllegalArgumentException("userName cannot be empty");
     }
 
     String fullName;
     
-    if (StringUtil.isEmpty(serverName) || Names.equalNames(getIDUserName(), serverName)) {
+    if (JNXStringUtil.isEmpty(serverName) || Names.equalNames(getIDUserName(), serverName)) {
       if (!isSkipNewNABCredentialCheck()) {
         //use credential check function added in 12.0.1 GA if possible
         try {
@@ -1183,7 +1174,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
             }
           }
 
-          return StringUtil.isEmpty(fullName) ? userName : fullName;
+          return JNXStringUtil.isEmpty(fullName) ? userName : fullName;
         }
         catch (UnsatisfiedLinkError e) {
           //may be thrown if C function is not yet available
@@ -1208,10 +1199,10 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
     }
 
     fullName =
-        StringUtil.getFirstString(result.get(0).get(NotesConstants.MAIL_FULLNAME_ITEM));
+        JNXStringUtil.getFirstString(result.get(0).get(NotesConstants.MAIL_FULLNAME_ITEM));
     String httpPassword =
-        StringUtil.getFirstString(result.get(0).get(NotesConstants.MAIL_HTTPPASSWORD_ITEM));
-    if (StringUtil.isEmpty(httpPassword)) {
+        JNXStringUtil.getFirstString(result.get(0).get(NotesConstants.MAIL_HTTPPASSWORD_ITEM));
+    if (JNXStringUtil.isEmpty(httpPassword)) {
       throw new AuthenticationNotSupportedException(
           MessageFormat.format("User \"{0}\" has no specified password", userName));
     }
@@ -1219,18 +1210,18 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
     Memory passwordPtr = NotesStringUtils.toLMBCS(password, false);
     Memory digestPtr = NotesStringUtils.toLMBCS(httpPassword, false);
     try {
-      checkResult(NotesCAPI.get().SECVerifyPassword(
-          (short) passwordPtr.size(),
+      NotesCAPI.get().SECVerifyPassword(
+          word(passwordPtr.size()),
           passwordPtr,
-          (short) digestPtr.size(),
+          word(digestPtr.size()),
           digestPtr,
           0,
-          null));
+          null).orElseThrow();
     } catch (BadPasswordException e) {
       throw new AuthenticationException("Passwords do not match");
     }
 
-    return StringUtil.isEmpty(fullName) ? userName : fullName;
+    return JNXStringUtil.isEmpty(fullName) ? userName : fullName;
   }
 
   @Override
@@ -1315,7 +1306,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
 
   @Override
   public Pair<Double,Double> compact(String pathname, Set<CompactMode> mode) {
-    if (StringUtil.isEmpty(pathname)) {
+    if (JNXStringUtil.isEmpty(pathname)) {
       throw new IllegalArgumentException("Pathname cannot be empty");
     }
 
@@ -1337,9 +1328,8 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
     DoubleByReference retOriginalSize = new DoubleByReference();
     DoubleByReference retCompactedSize = new DoubleByReference();
 
-    short result = NotesCAPI.get().NSFDbCompactExtendedExt2(pathnameMem, options1,
-        options2, retOriginalSize, retCompactedSize);
-    checkResult(result);
+    NotesCAPI.get().NSFDbCompactExtendedExt2(pathnameMem, options1,
+        options2, retOriginalSize, retCompactedSize).orElseThrow();
     
     return new Pair<>(retOriginalSize.getValue(), retCompactedSize.getValue());
   }
@@ -1347,7 +1337,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
   @Override
   public ServerPingInfo pingServer(String serverName, boolean retrieveLoadIndex,
       boolean retrieveClusterInfo) {
-    if (StringUtil.isEmpty(serverName)) {
+    if (JNXStringUtil.isEmpty(serverName)) {
       throw new IllegalArgumentException("serverName cannot be empty");
     }
 
@@ -1355,7 +1345,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
     IntByReference pLoadIndex = retrieveLoadIndex ? new IntByReference() : null;
     DHANDLE.ByReference phList = retrieveClusterInfo ? DHANDLE.newInstanceByReference() : null;
 
-    checkResult(NotesCAPI.get().NSPingServer(serverNameLmbcs, pLoadIndex, phList));
+    NotesCAPI.get().NSPingServer(serverNameLmbcs, pLoadIndex, phList).orElseThrow();
 
     Optional<Integer> loadIndex =
         retrieveLoadIndex ? Optional.of(pLoadIndex.getValue()) : Optional.empty();
@@ -1366,7 +1356,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
       if (!phList.isNull()) {
         List<String> clusterInfo =
             LockUtil.lockHandle(phList, hList -> Mem.OSLockObject(hList, ptr -> {
-              List<Object> decoded = ItemDecoder.decodeTextListValue(ptr, false);
+              List<Object> decoded = ItemDecoder.decodeTextListValue(ptr, false, 0);
               return decoded.stream().map(String::valueOf).collect(Collectors.toList());
             }));
         clusterName = Optional.of(clusterInfo.get(0));
@@ -1385,7 +1375,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
 
   @Override
   public BuildVersionInfo getBuildVersion(String server) {
-    if (StringUtil.isEmpty(server) && localBuildVersionInfo != null) {
+    if (JNXStringUtil.isEmpty(server) && localBuildVersionInfo != null) {
       // use cached local api version
       return localBuildVersionInfo;
     }
@@ -1396,7 +1386,7 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
       buildVersionInfo = db.getBuildVersionInfo();
     }
 
-    if (StringUtil.isEmpty(server)) {
+    if (JNXStringUtil.isEmpty(server)) {
       localBuildVersionInfo = buildVersionInfo;
     }
 
@@ -1425,7 +1415,8 @@ public class JNADominoClient implements IGCDominoClient<JNADominoClientAllocatio
     NotesTimeDateStruct.ByReference retDataModifiedStruct = NotesTimeDateStruct.newInstanceByReference();
     NotesTimeDateStruct.ByReference retNonDataModifiedStruct = NotesTimeDateStruct.newInstanceByReference();
     
-    checkResult(NotesCAPI.get().NSFDbModifiedTimeByName(pDbPath, retDataModifiedStruct, retNonDataModifiedStruct));
+    NotesCAPI.get().NSFDbModifiedTimeByName(pDbPath, retDataModifiedStruct, retNonDataModifiedStruct)
+      .orElseThrow();
     
     DominoDateTime dataModified = new JNADominoDateTime(retDataModifiedStruct.Innards);
     DominoDateTime nonDataModified = new JNADominoDateTime(retNonDataModifiedStruct.Innards);

@@ -20,6 +20,7 @@ import java.lang.ref.ReferenceQueue;
 import java.nio.file.Path;
 import java.text.MessageFormat;
 import java.time.temporal.TemporalAccessor;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.List;
@@ -35,15 +36,15 @@ import com.hcl.domino.admin.ServerAdmin;
 import com.hcl.domino.commons.admin.ConsoleLine;
 import com.hcl.domino.commons.admin.DefaultDominoSSOToken;
 import com.hcl.domino.commons.admin.DefaultMultiDatabaseAccessInfo;
+import com.hcl.domino.commons.data.types.StatusImpl;
 import com.hcl.domino.commons.errors.INotesErrorConstants;
 import com.hcl.domino.commons.gc.APIObjectAllocations;
 import com.hcl.domino.commons.gc.IAPIObject;
 import com.hcl.domino.commons.gc.IGCDominoClient;
 import com.hcl.domino.commons.structs.ISSOTokenStruct;
-import com.hcl.domino.commons.util.NotesErrorUtils;
 import com.hcl.domino.commons.util.PlatformUtils;
-import com.hcl.domino.commons.util.StringUtil;
 import com.hcl.domino.data.DominoDateTime;
+import com.hcl.domino.data.types.STATUS;
 import com.hcl.domino.dbdirectory.DatabaseData;
 import com.hcl.domino.dbdirectory.FileType;
 import com.hcl.domino.jna.BaseJNAAPIObject;
@@ -52,6 +53,7 @@ import com.hcl.domino.jna.data.JNAAcl;
 import com.hcl.domino.jna.data.JNADatabase;
 import com.hcl.domino.jna.data.JNADominoDateTime;
 import com.hcl.domino.jna.data.JNAUserNamesList;
+import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.DisposableMemory;
 import com.hcl.domino.jna.internal.ItemDecoder;
 import com.hcl.domino.jna.internal.Mem;
@@ -78,6 +80,7 @@ import com.hcl.domino.misc.NotesConstants;
 import com.hcl.domino.misc.Pair;
 import com.hcl.domino.security.AclAccess;
 import com.hcl.domino.server.ServerStatusLine;
+import com.hcl.domino.util.JNXStringUtil;
 import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 import com.sun.jna.ptr.IntByReference;
@@ -106,25 +109,21 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
 
   @Override
   public void markInService(String server, String filePath) {
-    try (DisposableMemory dbPathMem =
-        JNADominoUtils.constructNetPath(getParentDominoClient(), server, filePath)) {
-      short result = NotesCAPI.get().NSFDbMarkInService(dbPathMem);
-      NotesErrorUtils.checkResult(result);
+    try (DisposableMemory dbPathMem = JNADominoUtils.constructNetPath(server, filePath)) {
+      NotesCAPI.get().NSFDbMarkInService(dbPathMem).orElseThrow();
     }
   }
 
   @Override
   public void markOutOfService(String server, String filePath) {
-    try (DisposableMemory dbPathMem =
-        JNADominoUtils.constructNetPath(getParentDominoClient(), server, filePath)) {
-      short result = NotesCAPI.get().NSFDbMarkOutOfService(dbPathMem);
-      NotesErrorUtils.checkResult(result);
+    try (DisposableMemory dbPathMem = JNADominoUtils.constructNetPath(server, filePath)) {
+      NotesCAPI.get().NSFDbMarkOutOfService(dbPathMem).orElseThrow();
     }
   }
 
   @Override
   public String sendConsoleCommand(String server, String command) {
-    if (StringUtil.isEmpty(server)) {
+    if (JNXStringUtil.isEmpty(server)) {
       // NSFRemoteConsole returns an error if server is empty
       server = getParentDominoClient().getIDUserName();
     }
@@ -133,8 +132,8 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
 
     DHANDLE.ByReference hResponseText = DHANDLE.newInstanceByReference();
 
-    short result = NotesCAPI.get().NSFRemoteConsole(serverMem, commandMem, hResponseText);
-    NotesErrorUtils.checkResult(result);
+    NotesCAPI.get().NSFRemoteConsole(serverMem, commandMem, hResponseText)
+      .orElseThrow();
 
     if (hResponseText.isNull()) {
       return ""; //$NON-NLS-1$
@@ -172,12 +171,11 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
     IntByReference retmhToken = new IntByReference();
     retmhToken.setValue(0);
 
-    short result =
-        NotesCAPI.get().SECTokenGenerate(null, orgNameMem, configNameMem, userNameCanonicalMem,
-            creationDateStruct, expirationDateStruct,
-            retmhToken, enableRenewal ? NotesConstants.fSECToken_EnableRenewal : 0,
-            renewalDate == null ? null : renewalDate.getPointer());
-    NotesErrorUtils.checkResult(result);
+    NotesCAPI.get().SECTokenGenerate(null, orgNameMem, configNameMem, userNameCanonicalMem,
+        creationDateStruct, expirationDateStruct,
+        retmhToken, enableRenewal ? NotesConstants.fSECToken_EnableRenewal : 0,
+        renewalDate == null ? null : renewalDate.getPointer())
+      .orElseThrow();
 
     if (renewalDate != null) {
       renewalDate.read();
@@ -229,7 +227,7 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
         try (LockedMemory domainsMem = Mem.OSMemoryLock(tokenData.getDomainListHandle())) {
           Pointer ptrDomains = domainsMem.getPointer();
           domains =
-              NotesStringUtils.fromLMBCSStringList(ptrDomains, tokenData.getNumDomains() & 0xffff);
+              Arrays.asList(NotesStringUtils.fromLMBCSStringList(ptrDomains, Short.toUnsignedInt(tokenData.getNumDomains())));
         }
       } else {
         domains = Collections.emptyList();
@@ -266,13 +264,13 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
 
     DHANDLE.ByReference phList = DHANDLE.newInstanceByReference();
 
-    short result = NotesCAPI.get().NSGetServerClusterMates(serverNameCanonical,
+    STATUS result = NotesCAPI.get().NSGetServerClusterMates(serverNameCanonical,
         lookupMode == null ? 0 : lookupMode.getValue(), phList);
 
-    if (result == 2078) {
+    if (result.getMaskedValue() == 2078) {
       return Collections.emptyList();
     }
-    NotesErrorUtils.checkResult(result);
+    result.orElseThrow();
 
     if (phList.isNull()) {
       return Collections.emptyList();
@@ -282,7 +280,7 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
       Pointer pList = Mem.OSLockObject(hListByVal);
       try {
         @SuppressWarnings("rawtypes")
-        List clusterMates = ItemDecoder.decodeTextListValue(pList, false);
+        List clusterMates = ItemDecoder.decodeTextListValue(pList, false, 0);
         return (List<String>) clusterMates;
       } finally {
         Mem.OSUnlockObject(hListByVal);
@@ -442,15 +440,14 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
     Memory retCertNameMem = new Memory(NotesConstants.MAXUSERNAME);
     HANDLE.ByReference rethKfmCertCtx = HANDLE.newInstanceByReference();
     ShortByReference retfIsHierarchical = new ShortByReference();
-    ShortByReference retwFileVersion = new ShortByReference();
+    WordByReference retwFileVersion = new WordByReference();
 
     String regServerCanonical = NotesNamingUtils.toCanonicalName(regServer);
     Memory regServerCanonicalMem = NotesStringUtils.toLMBCS(regServerCanonical, true);
 
-    short result = NotesCAPI.get().SECKFMGetCertifierCtx(certFilePathMem, kfmPwd, certLogPathMem,
+    NotesCAPI.get().SECKFMGetCertifierCtx(certFilePathMem, kfmPwd, certLogPathMem,
         tdStructByRef, retCertNameMem,
-        rethKfmCertCtx, retfIsHierarchical, retwFileVersion);
-    NotesErrorUtils.checkResult(result);
+        rethKfmCertCtx, retfIsHierarchical, retwFileVersion).orElseThrow();
     try {
       Memory locationMem = null;
       Memory forwardAddressMem = null;
@@ -466,15 +463,13 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
       Memory errorPathNameMem = new Memory(NotesConstants.MAXPATH);
       Memory commentMem = NotesStringUtils.toLMBCS(comment, true);
 
-      result = LockUtil.lockHandle(rethKfmCertCtx, (rethKfmCertCtxByVal) -> {
-        return NotesCAPI.get().REGCrossCertifyID(rethKfmCertCtxByVal, (short) 0,
+      LockUtil.lockHandle(rethKfmCertCtx, (rethKfmCertCtxByVal) ->
+        NotesCAPI.get().REGCrossCertifyID(rethKfmCertCtxByVal, null,
             regServerCanonicalMem,
             idFilePathMem,
-            locationMem, commentMem, forwardAddressMem, (short) 0, statusCallback,
-            errorPathNameMem);
-
-      });
-      NotesErrorUtils.checkResult(result);
+            locationMem, commentMem, forwardAddressMem, null, statusCallback,
+            errorPathNameMem)
+      ).orElseThrow();
     } finally {
       if (!rethKfmCertCtx.isNull()) {
         LockUtil.lockHandle(rethKfmCertCtx, (rethKfmCertCtxByVal) -> {
@@ -520,7 +515,7 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
   @Override
   public void openServerConsole(String serverName, ConsoleHandler handler) {
     String serverNameCanonical =
-        StringUtil.isEmpty(serverName) ? getParentDominoClient().getIDUserName()
+        JNXStringUtil.isEmpty(serverName) ? getParentDominoClient().getIDUserName()
             : NotesNamingUtils.toCanonicalName(serverName);
     Memory serverNameCanonicalMem = NotesStringUtils.toLMBCS(serverNameCanonical, true);
 
@@ -532,8 +527,8 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
       // data structure is quite complex
       DHANDLE.ByReference hResponseText = DHANDLE.newInstanceByReference();
 
-      short result = NotesCAPI.get().NSFRemoteConsole(serverNameCanonicalMem, null, hResponseText);
-      NotesErrorUtils.checkResult(result);
+      NotesCAPI.get().NSFRemoteConsole(serverNameCanonicalMem, null, hResponseText)
+        .orElseThrow();
 
       if (!hResponseText.isNull()) {
         LockUtil.lockHandle(hResponseText, (hResponseTextByVal) -> {
@@ -545,17 +540,16 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
     }
 
     String cmd = null; // "sh ta";
-    Memory cmdMem = StringUtil.isEmpty(cmd) ? null : NotesStringUtils.toLMBCS(cmd, true);
+    Memory cmdMem = JNXStringUtil.isEmpty(cmd) ? null : NotesStringUtils.toLMBCS(cmd, true);
 
     PointerByReference pAsyncCtx = new PointerByReference();
     DHANDLE.ByReference hAsyncQueue = DHANDLE.newInstanceByReference();
     DHANDLE.ByReference hAsyncBuffer = DHANDLE.newInstanceByReference();
 
-    ShortByReference wSignals = new ShortByReference();
+    WordByReference wSignals = new WordByReference();
     IntByReference dwConsoleBuffID = new IntByReference();
 
-    short result = NotesCAPI.get().QueueCreate(hAsyncQueue);
-    NotesErrorUtils.checkResult(result);
+    NotesCAPI.get().QueueCreate(hAsyncQueue).orElseThrow();
 
     boolean asyncIOInitDone = false;
 
@@ -563,13 +557,12 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
       NotesCallbacks.ASYNCNOTIFYPROC callback = (p1, p2) -> {
       };
 
-      result = LockUtil.lockHandle(hAsyncQueue, (hAsyncQueueByVal) -> {
-        return NotesCAPI.get().NSFRemoteConsoleAsync(serverNameCanonicalMem, cmdMem,
+      LockUtil.lockHandle(hAsyncQueue, (hAsyncQueueByVal) ->
+        NotesCAPI.get().NSFRemoteConsoleAsync(serverNameCanonicalMem, cmdMem,
             NotesConstants.REMCON_GET_CONSOLE | NotesConstants.REMCON_GET_CONSOLE_META,
             hAsyncBuffer,
-            null, null, wSignals, dwConsoleBuffID, hAsyncQueueByVal, callback, null, pAsyncCtx);
-      });
-      NotesErrorUtils.checkResult(result);
+            null, null, wSignals, dwConsoleBuffID, hAsyncQueueByVal, callback, null, pAsyncCtx)
+      ).orElseThrow();
 
       while (!Thread.currentThread().isInterrupted()) {
         if (handler.shouldStop()) {
@@ -580,11 +573,11 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
         NotesCAPI.get().NSFUpdateAsyncIOStatus(pAsyncCtx.getValue());
         asyncIOInitDone = true;
 
-        short hasData = LockUtil.lockHandle(hAsyncQueue, (hAsyncQueueByVal) -> {
+        STATUS hasData = LockUtil.lockHandle(hAsyncQueue, (hAsyncQueueByVal) -> {
           return NotesCAPI.get().QueueGet(hAsyncQueueByVal, hAsyncBuffer);
         });
 
-        if (hasData == 0) {
+        if (!hasData.isError()) {
           LockUtil.lockHandle(hAsyncBuffer, (hAsyncBufferByVal) -> {
             Pointer ptr = Mem.OSLockObject(hAsyncBufferByVal);
             try {
@@ -604,14 +597,14 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
             }
             return null;
           });
-        } else if (hasData == INotesErrorConstants.ERR_QUEUE_EMPTY) {
+        } else if (hasData.getMaskedValue() == INotesErrorConstants.ERR_QUEUE_EMPTY) {
           try {
             Thread.sleep(100);
           } catch (InterruptedException e) {
             break;
           }
         } else {
-          NotesErrorUtils.checkResult(hasData);
+          hasData.orElseThrow();
         }
       }
     } finally {
@@ -633,16 +626,16 @@ public class JNAServerAdmin extends BaseJNAAPIObject<JNAServerAdminAllocations>
     String[] lines = messageText.split("\\r?\\n", -1); //$NON-NLS-1$
     for (String line : lines) {
       Memory lmbcs = NotesStringUtils.toLMBCS(line, true);
-      NotesCAPI.get().AddInLogMessageText(lmbcs, (short) 0);
+      NotesCAPI.get().AddInLogMessageText(lmbcs, StatusImpl.NOERROR);
     }
   }
 
   @Override
   public DirectoryAssistance getDirectoryAssistance(String serverName, String dirAssistDBName) {
-    if (StringUtil.isEmpty(serverName)) {
+    if (JNXStringUtil.isEmpty(serverName)) {
       throw new IllegalArgumentException("serverName cannot be empty");
     }
-    if (StringUtil.isEmpty(dirAssistDBName)) {
+    if (JNXStringUtil.isEmpty(dirAssistDBName)) {
       throw new IllegalArgumentException("dirAssistDBName cannot be empty");
     }
     return new JNADirectoryAssistance(serverName, dirAssistDBName);

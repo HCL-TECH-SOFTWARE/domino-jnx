@@ -16,6 +16,8 @@
  */
 package com.hcl.domino.jna.data;
 
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
+import static com.hcl.domino.commons.errors.errorcodes.IMiscErr.ERR_NOT_FOUND;
 import java.lang.ref.ReferenceQueue;
 import java.nio.ByteBuffer;
 import java.text.Collator;
@@ -37,9 +39,11 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.BiConsumer;
-
 import com.hcl.domino.BuildVersionInfo;
 import com.hcl.domino.DominoException;
+import com.hcl.domino.commons.data.DefaultDominoDateTime;
+import com.hcl.domino.commons.data.types.TypedConstants;
+import com.hcl.domino.commons.design.DesignUtil;
 import com.hcl.domino.commons.design.view.DominoCollationInfo;
 import com.hcl.domino.commons.design.view.DominoCollationInfo.DominoCollateColumn;
 import com.hcl.domino.commons.design.view.DominoViewFormat;
@@ -48,9 +52,6 @@ import com.hcl.domino.commons.gc.APIObjectAllocations;
 import com.hcl.domino.commons.gc.IAPIObject;
 import com.hcl.domino.commons.gc.IGCDominoClient;
 import com.hcl.domino.commons.structures.MemoryStructureUtil;
-import com.hcl.domino.commons.util.NotesErrorUtils;
-import com.hcl.domino.commons.util.StringTokenizerExt;
-import com.hcl.domino.commons.util.StringUtil;
 import com.hcl.domino.commons.views.ReadMask;
 import com.hcl.domino.data.CollectionColumn;
 import com.hcl.domino.data.CollectionEntry;
@@ -59,7 +60,6 @@ import com.hcl.domino.data.CollectionSearchQuery;
 import com.hcl.domino.data.CollectionSearchQuery.CollectionEntryProcessor;
 import com.hcl.domino.data.Database;
 import com.hcl.domino.data.Database.Action;
-import com.hcl.domino.data.structures.CollectionData;
 import com.hcl.domino.data.Document;
 import com.hcl.domino.data.DominoCollection;
 import com.hcl.domino.data.DominoDateTime;
@@ -68,12 +68,15 @@ import com.hcl.domino.data.Find;
 import com.hcl.domino.data.FindFlag;
 import com.hcl.domino.data.IDTable;
 import com.hcl.domino.data.Navigate;
+import com.hcl.domino.data.structures.CollectionData;
+import com.hcl.domino.data.types.STATUS;
 import com.hcl.domino.design.DesignConstants;
 import com.hcl.domino.exception.ObjectDisposedException;
 import com.hcl.domino.jna.BaseJNAAPIObject;
 import com.hcl.domino.jna.JNADominoClient;
 import com.hcl.domino.jna.data.CollectionDataCache.CacheState;
 import com.hcl.domino.jna.data.JNACollectionEntry.CacheableViewEntryData;
+import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.Mem;
 import com.hcl.domino.jna.internal.callbacks.NotesCallbacks;
 import com.hcl.domino.jna.internal.capi.NotesCAPI;
@@ -88,12 +91,13 @@ import com.hcl.domino.jna.internal.structs.NotesTimeDateStruct;
 import com.hcl.domino.jna.internal.views.NotesLookupResultBufferDecoder;
 import com.hcl.domino.jna.internal.views.NotesSearchKeyEncoder;
 import com.hcl.domino.jna.internal.views.NotesViewLookupResultData;
+import com.hcl.domino.jna.utils.ThreadBuffers;
 import com.hcl.domino.misc.Loop;
 import com.hcl.domino.misc.NotesConstants;
+import com.hcl.domino.util.JNXStringUtil;
 import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 import com.sun.jna.ptr.IntByReference;
-import com.sun.jna.ptr.ShortByReference;
 
 public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAllocations>
     implements DominoCollection {
@@ -310,7 +314,7 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
    * @return index modified sequence number
    */
   public int getIndexModifiedSequenceNo() {
-    JNADominoDateTime ndtModified = (JNADominoDateTime) getLastModifiedTime();
+    DefaultDominoDateTime ndtModified = (DefaultDominoDateTime) getLastModifiedTime();
     return ndtModified.getInnards()[0];
   }
 
@@ -328,7 +332,7 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
   public DominoDateTime getLastModifiedTime() {
     checkDisposed();
 
-    NotesTimeDateStruct retLastModifiedTime = NotesTimeDateStruct.newInstance();
+    ByteBuffer retLastModifiedTime = ThreadBuffers.BUFFER_TIMEDATE.get();
 
     JNADominoCollectionAllocations allocations = getAllocations();
 
@@ -337,7 +341,10 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
       return 0;
     });
 
-    return new JNADominoDateTime(retLastModifiedTime);
+    int[] innards = new int[2];
+    innards[0] = retLastModifiedTime.getInt(0);
+    innards[1] = retLastModifiedTime.getInt(1);
+    return new DefaultDominoDateTime(innards);
   }
 
   /**
@@ -349,7 +356,7 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
   public DominoDateTime getLastAccessedTime() {
     checkDisposed();
 
-    NotesTimeDateStruct retLastAccessedTime = NotesTimeDateStruct.newInstance();
+    ByteBuffer retLastAccessedTime = ThreadBuffers.BUFFER_TIMEDATE.get();
 
     JNADominoCollectionAllocations allocations = getAllocations();
 
@@ -358,7 +365,10 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
       return 0;
     });
 
-    return new JNADominoDateTime(retLastAccessedTime);
+    int[] innards = new int[2];
+    innards[0] = retLastAccessedTime.getInt(0);
+    innards[1] = retLastAccessedTime.getInt(1);
+    return new DefaultDominoDateTime(innards);
   }
 
   /**
@@ -370,7 +380,7 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
   public DominoDateTime getNextDiscardTime() {
     checkDisposed();
 
-    NotesTimeDateStruct retNextDiscardTime = NotesTimeDateStruct.newInstance();
+    ByteBuffer retNextDiscardTime = ThreadBuffers.BUFFER_TIMEDATE.get();
 
     JNADominoCollectionAllocations allocations = getAllocations();
 
@@ -379,7 +389,10 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
       return 0;
     });
 
-    return new JNADominoDateTime(retNextDiscardTime);
+    int[] innards = new int[2];
+    innards[0] = retNextDiscardTime.getInt(0);
+    innards[1] = retNextDiscardTime.getInt(1);
+    return new DefaultDominoDateTime(innards);
   }
 
 
@@ -404,20 +417,14 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
   private void decodeNameAndAliases() {
     JNADocument viewNote = getViewNote();
 
-    List<String> aliases = new ArrayList<>();
-    String name = ""; //$NON-NLS-1$
-
-    String title = viewNote.get("$TITLE", String.class, ""); //$NON-NLS-1$ //$NON-NLS-2$
-    StringTokenizerExt st = new StringTokenizerExt(title, "|"); //$NON-NLS-1$
-    if (st.hasMoreTokens()) {
-      name = st.nextToken();
-
-      while (st.hasMoreTokens()) {
-        aliases.add(st.nextToken());
-      }
+    String title = viewNote.getAsText("$TITLE", '|'); //$NON-NLS-1$ //$NON-NLS-2$
+    List<String> titles = DesignUtil.toTitlesList(Collections.singletonList(title));
+    m_name = titles.get(0);
+    if(titles.size() > 1) {
+      m_aliases = titles.subList(1, titles.size());
+    } else {
+      m_aliases = Collections.emptyList();
     }
-    m_name = name;
-    m_aliases = Collections.unmodifiableList(aliases);
   }
 
   @Override
@@ -451,17 +458,13 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
 
     JNADominoCollectionAllocations allocations = getAllocations();
 
-    short result = LockUtil.lockHandles(allocations.getCollectionHandle(),
+    LockUtil.lockHandles(allocations.getCollectionHandle(),
         idTableAllocations.getIdTableHandle(),
-        (hCollectionByVal, idTableHandleByVal) -> {
-
-          return NotesCAPI.get().NIFGetIDTableExtended(hCollectionByVal,
-              Navigate.NEXT_ENTRY.getValue(),
-              (short) (checkRights ? 0 : 1), idTableHandleByVal);
-
-        });
-
-    NotesErrorUtils.checkResult(result);
+        (hCollectionByVal, idTableHandleByVal) ->
+           NotesCAPI.get().NIFGetIDTableExtended(hCollectionByVal,
+              word(Navigate.NEXT_ENTRY.getValue()),
+              word(checkRights ? 0 : 1), idTableHandleByVal)
+        ).orElseThrow();
 
     return idTable;
   }
@@ -486,10 +489,9 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
     checkDisposed();
 
     JNADominoCollectionAllocations allocations = getAllocations();
-    short result = LockUtil.lockHandle(allocations.getCollectionHandle(), (handleByVal) -> {
-      return NotesCAPI.get().NIFUpdateCollection(handleByVal);
-    });
-    NotesErrorUtils.checkResult(result);
+    LockUtil.lockHandle(allocations.getCollectionHandle(), (handleByVal) ->
+      NotesCAPI.get().NIFUpdateCollection(handleByVal)
+    ).orElseThrow();
   }
 
   @Override
@@ -507,10 +509,9 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
 
     IntByReference retDocCount = new IntByReference();
 
-    short result = LockUtil.lockHandle(allocations.getCollectionHandle(), (handleByVal) -> {
-      return NotesCAPI.get().NIFGetCollectionDocCountLW(handleByVal, retDocCount);
-    });
-    NotesErrorUtils.checkResult(result);
+    LockUtil.lockHandle(allocations.getCollectionHandle(), (handleByVal) ->
+      NotesCAPI.get().NIFGetCollectionDocCountLW(handleByVal, retDocCount)
+    ).orElseThrow();
 
     return retDocCount.getValue();
   }
@@ -529,10 +530,9 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
     checkDisposed();
 
     JNADominoCollectionAllocations allocations = getAllocations();
-    short result = LockUtil.lockHandle(allocations.getCollectionHandle(), (handleByVal) -> {
-      return NotesCAPI.get().NIFSetCollation(handleByVal, collation);
-    });
-    NotesErrorUtils.checkResult(result);
+    LockUtil.lockHandle(allocations.getCollectionHandle(), (handleByVal) ->
+      NotesCAPI.get().NIFSetCollation(handleByVal, word(collation))
+    ).orElseThrow();
   }
 
   @Override
@@ -735,29 +735,25 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
     IntByReference retNumMatches = new IntByReference();
     NotesCollectionPositionStruct retIndexPos = NotesCollectionPositionStruct.newInstance();
     short findFlagsBitMask = FindFlag.toBitMask(findFlags);
-    short result;
 
 
     Memory keyBuffer;
     try {
       keyBuffer = NotesSearchKeyEncoder.encodeKeys(keys);
     } catch (Throwable e) {
-      throw new DominoException(0, "Could not encode search keys", e);
+      throw new DominoException(TypedConstants.NOERROR, "Could not encode search keys", e);
     }
 
     JNADominoCollectionAllocations allocations = getAllocations();
-    result = LockUtil.lockHandle(allocations.getCollectionHandle(), (handleByVal) -> {
+    STATUS result = LockUtil.lockHandle(allocations.getCollectionHandle(), (handleByVal) ->
+      NotesCAPI.get().NIFFindByKey(handleByVal, keyBuffer, word(findFlagsBitMask),
+          retIndexPos, retNumMatches)
+    );
 
-      return NotesCAPI.get().NIFFindByKey(handleByVal, keyBuffer, findFlagsBitMask,
-          retIndexPos, retNumMatches);
-
-    });
-
-    if ((result & NotesConstants.ERR_MASK) == 1028) {
+    if (result.getMaskedValue() == ERR_NOT_FOUND) {
       return new FindResult("", 0, canFindExactNumberOfMatches(findFlags)); //$NON-NLS-1$
     }
-
-    NotesErrorUtils.checkResult(result);
+    result.orElseThrow();
 
     int nMatchesFound = retNumMatches.getValue();
 
@@ -889,10 +885,9 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
     IntByReference retNumMatches = new IntByReference();
     NotesCollectionPositionStruct retIndexPos = NotesCollectionPositionStruct.newInstance();
     int findFlagsBitMask = FindFlag.toBitMaskInt(findFlags);
-    short result;
     int returnMaskBitMask = ReadMask.toBitMask(returnMask);
 
-    ShortByReference retSignalFlags = new ShortByReference();
+    WordByReference retSignalFlags = new WordByReference();
 
     Memory keyBuffer;
     try {
@@ -902,43 +897,47 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
           MessageFormat.format("Could not encode search keys: {0}", Arrays.toString(keys)), e);
     }
 
-    DHANDLE.ByReference retBuffer = DHANDLE.newInstanceByReference();
     IntByReference retSequence = new IntByReference();
 
     JNADominoCollectionAllocations allocations = getAllocations();
 
-    result = LockUtil.lockHandle(allocations.getCollectionHandle(), (handleByVal) -> {
-      short localResult = NotesCAPI.get().NIFFindByKeyExtended2(handleByVal, keyBuffer,
-          findFlagsBitMask,
-          returnMaskBitMask, retIndexPos, retNumMatches, retSignalFlags, retBuffer, retSequence);
-      return localResult;
-    });
+    DHANDLE.ByReference retHBuffer = DHANDLE.newInstanceByReference();
+    STATUS result = LockUtil.lockHandle(allocations.getCollectionHandle(), (handleByVal) ->
+      NotesCAPI.get().NIFFindByKeyExtended2(
+        handleByVal,
+        keyBuffer,
+        findFlagsBitMask,
+        returnMaskBitMask,
+        retIndexPos,
+        retNumMatches,
+        retSignalFlags,
+        retHBuffer,
+        retSequence)
+    );
 
-    if ((result & NotesConstants.ERR_MASK) == 1028) {
-      return new NotesViewLookupResultData(null, new ArrayList<JNACollectionEntry>(0), 0, 0,
-          retSignalFlags.getValue(), null, retSequence.getValue(), null);
+    if (result.getMaskedValue() == ERR_NOT_FOUND) {
+      return new NotesViewLookupResultData(null, Collections.emptyList(), 0, 0,
+          retSignalFlags.getWord(), null, retSequence.getValue(), null);
     }
-    NotesErrorUtils.checkResult(result);
+    result.orElseThrow();
 
-    if (retNumMatches.getValue() == 0) {
-      return new NotesViewLookupResultData(null, new ArrayList<JNACollectionEntry>(0), 0, 0,
-          retSignalFlags.getValue(), null, retSequence.getValue(), null);
+    if (retNumMatches.getValue() == 0 || retHBuffer.isNull()) {
+      return new NotesViewLookupResultData(null, Collections.emptyList(), 0, 0,
+          retSignalFlags.getWord(), null, retSequence.getValue(), null);
     } else {
-      if (retBuffer.isNull()) {
-        return new NotesViewLookupResultData(null, new ArrayList<JNACollectionEntry>(0), 0,
-            retNumMatches.getValue(), retSignalFlags.getValue(), retIndexPos.toPosString(),
-            retSequence.getValue(), null);
-      } else {
+      return LockUtil.lockHandle(retHBuffer, hBuffer -> {
         boolean convertStringsLazily = true;
-        boolean convertNotesTimeDateToCalendar = false;
-
-        NotesViewLookupResultData viewData =
-            NotesLookupResultBufferDecoder.decodeCollectionLookupResultBuffer(this, retBuffer,
-                0, retNumMatches.getValue(), returnMask, retSignalFlags.getValue(),
-                retIndexPos.toPosString(), retSequence.getValue(), null,
-                convertStringsLazily, convertNotesTimeDateToCalendar, null);
-        return viewData;
-      }
+        Pointer bufferPtr = Mem.OSLockObject(hBuffer);
+        try {
+          return NotesLookupResultBufferDecoder.decodeCollectionLookupResultBuffer(this, bufferPtr,
+              0, retNumMatches.getValue(), returnMask, retSignalFlags.getWord(),
+              retIndexPos.toPosString(), retSequence.getValue(), null,
+              convertStringsLazily, null);
+        } finally {
+          Mem.OSUnlockObject(hBuffer);
+          Mem.OSMemFree(hBuffer).orElseThrow();
+        }
+      });
     }
   }
 
@@ -1147,8 +1146,8 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
 
     IntByReference retNumEntriesSkipped = new IntByReference();
     IntByReference retNumEntriesReturned = new IntByReference();
-    ShortByReference retSignalFlags = new ShortByReference();
-    ShortByReference retBufferLength = new ShortByReference();
+    WordByReference retSignalFlags = new WordByReference();
+    WordByReference retBufferLength = new WordByReference();
 
     short skipNavBitMask = skipNavigatorContinue
         ? (short) ((skipNavigator.getValue() | NotesConstants.NAVIGATE_CONTINUE) & 0xffff)
@@ -1160,16 +1159,14 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
     NotesCollectionPositionStruct startPosStruct =
         startPos == null ? null : startPos.getAdapter(NotesCollectionPositionStruct.class);
 
-    short result;
-
     JNADominoCollectionAllocations allocations = getAllocations();
 
     DHANDLE.ByReference retBuffer = DHANDLE.newInstanceByReference();
 
-    result = LockUtil.lockHandle(allocations.getCollectionHandle(), (hCollectionByVal) -> {
-      return NotesCAPI.get().NIFReadEntries(hCollectionByVal, // hCollection
+    LockUtil.lockHandle(allocations.getCollectionHandle(), (hCollectionByVal) ->
+      NotesCAPI.get().NIFReadEntries(hCollectionByVal, // hCollection
           startPosStruct, // IndexPos
-          skipNavBitMask, // SkipNavigator
+          word(skipNavBitMask), // SkipNavigator
           skipCount, // SkipCount
           returnNavBitMask, // ReturnNavigator
           returnCount, // ReturnCount
@@ -1179,31 +1176,31 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
           retNumEntriesSkipped, // retNumEntriesSkipped
           retNumEntriesReturned, // retNumEntriesReturned
           retSignalFlags // retSignalFlags
-      );
-    });
-
-    if ((result & NotesConstants.ERR_MASK) != 1028) {
-      NotesErrorUtils.checkResult(result);
-    }
+      )
+    ).throwIfNot(ERR_NOT_FOUND);
 
     int indexModifiedSequenceNo = getIndexModifiedSequenceNo();
 
     int iBufLength = retBufferLength.getValue() & 0xffff;
     if (iBufLength == 0) {
-      return new NotesViewLookupResultData(null, new ArrayList<JNACollectionEntry>(0),
+      return new NotesViewLookupResultData(null, Collections.emptyList(),
           retNumEntriesSkipped.getValue(), retNumEntriesReturned.getValue(),
-          retSignalFlags.getValue(), null, indexModifiedSequenceNo, null);
+          retSignalFlags.getWord(), null, indexModifiedSequenceNo, null);
     } else {
       boolean convertStringsLazily = true;
-      boolean convertNotesTimeDateToCalendar = false;
 
-      NotesViewLookupResultData viewData =
-          NotesLookupResultBufferDecoder.decodeCollectionLookupResultBuffer(this, retBuffer,
-              retNumEntriesSkipped.getValue(), retNumEntriesReturned.getValue(), returnMask,
-              retSignalFlags.getValue(), null,
-              indexModifiedSequenceNo, null, convertStringsLazily, convertNotesTimeDateToCalendar,
-              null);
-      return viewData;
+      return LockUtil.lockHandle(retBuffer, (handleByVal) -> {
+        Pointer bufferPtr = Mem.OSLockObject(handleByVal);
+        try {
+          return NotesLookupResultBufferDecoder.decodeCollectionLookupResultBuffer(JNADominoCollection.this, bufferPtr,
+                  retNumEntriesSkipped.getValue(), retNumEntriesReturned.getValue(), returnMask, retSignalFlags.getWord(),
+                  null, indexModifiedSequenceNo, null,
+                  convertStringsLazily, null);
+        } finally {
+          Mem.OSUnlockObject(handleByVal);
+          Mem.OSMemFree(handleByVal).orElseThrow();
+        }
+      });
     }
   }
 
@@ -1253,8 +1250,8 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
 
     IntByReference retNumEntriesSkipped = new IntByReference();
     IntByReference retNumEntriesReturned = new IntByReference();
-    ShortByReference retSignalFlags = new ShortByReference();
-    ShortByReference retBufferLength = new ShortByReference();
+    WordByReference retSignalFlags = new WordByReference();
+    WordByReference retBufferLength = new WordByReference();
 
     short skipNavBitMask = skipNavigatorContinue
         ? (short) ((skipNavigator.getValue() | NotesConstants.NAVIGATE_CONTINUE) & 0xffff)
@@ -1274,9 +1271,7 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
     String singleColumnLookupName = columnNumber == null ? null : getColumnName(columnNumber);
 
     NotesTimeDateStruct diffTimeStruct = diffTime == null ? null
-        : NotesTimeDateStruct.newInstance(((JNADominoDateTime) diffTime).getInnards());
-
-    short result;
+        : NotesTimeDateStruct.newInstance(((DefaultDominoDateTime) diffTime).getInnards());
 
     DHANDLE.ByReference retBuffer = DHANDLE.newInstanceByReference();
 
@@ -1289,47 +1284,47 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
             .getIdTableHandle()
         : null;
 
-    result = LockUtil.lockHandles(
+    STATUS result = LockUtil.lockHandles(
         allocations.getCollectionHandle(),
         idTableHandle,
         (hCollectionByVal, hDiffIdTableByVal) -> {
 
           return NotesCAPI.get().NIFReadEntriesExt(hCollectionByVal, startPosStruct,
-              skipNavBitMask,
-              skipCount, returnNavBitMask, returnCount, readMaskBitMask,
+              word(skipNavBitMask),
+              skipCount, word(returnNavBitMask), returnCount, readMaskBitMask,
               diffTimeStruct, hDiffIdTableByVal,
               columnNumber == null ? NotesConstants.MAXDWORD : columnNumber, flags, retBuffer,
               retBufferLength,
               retNumEntriesSkipped, retNumEntriesReturned, retSignalFlags,
               retDiffTimeStruct, retModifiedTimeStruct, retSequence);
         });
-
-
-    if ((result & NotesConstants.ERR_MASK) != 1028) {
-      NotesErrorUtils.checkResult(result);
-    }
+    result.throwIfNot(ERR_NOT_FOUND);
 
     int indexModifiedSequenceNo = retModifiedTimeStruct.Innards[0]; // getIndexModifiedSequenceNo();
 
     DominoDateTime retDiffTimeWrap = new JNADominoDateTime(retDiffTimeStruct);
 
-    int iBufLength = retBufferLength.getValue() & 0xffff;
-    if (iBufLength == 0 || ((result & NotesConstants.ERR_MASK) == 1028)) {
-      return new NotesViewLookupResultData(null, new ArrayList<JNACollectionEntry>(0),
+    int iBufLength = retBufferLength.getValue();
+    if (iBufLength == 0 || result.getMaskedValue() == ERR_NOT_FOUND) {
+      return new NotesViewLookupResultData(null, Collections.emptyList(),
           retNumEntriesSkipped.getValue(), retNumEntriesReturned.getValue(),
-          retSignalFlags.getValue(), null, indexModifiedSequenceNo,
+          word(retSignalFlags.getValue()), null, indexModifiedSequenceNo,
           new JNADominoDateTime(retDiffTimeStruct));
     } else {
       boolean convertStringsLazily = true;
-      boolean convertNotesTimeDateToCalendar = false;
-
-      NotesViewLookupResultData viewData =
-          NotesLookupResultBufferDecoder.decodeCollectionLookupResultBuffer(this, retBuffer,
-              retNumEntriesSkipped.getValue(), retNumEntriesReturned.getValue(), returnMask,
-              retSignalFlags.getValue(), null,
-              indexModifiedSequenceNo, retDiffTimeWrap, convertStringsLazily,
-              convertNotesTimeDateToCalendar, singleColumnLookupName);
-      return viewData;
+      return LockUtil.lockHandle(retBuffer, (handleByVal) -> {
+        Pointer bufferPtr = Mem.OSLockObject(handleByVal);
+        try {
+          return NotesLookupResultBufferDecoder.decodeCollectionLookupResultBuffer(this, bufferPtr,
+                  retNumEntriesSkipped.getValue(), retNumEntriesReturned.getValue(), returnMask,
+                  retSignalFlags.getWord(), null,
+                  indexModifiedSequenceNo, retDiffTimeWrap, convertStringsLazily,
+                  singleColumnLookupName);
+        } finally {
+          Mem.OSUnlockObject(handleByVal);
+          Mem.OSMemFree(handleByVal).orElseThrow();
+        }
+      });
     }
   }
 
@@ -1447,7 +1442,7 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
       int initialIndexModified = getIndexModifiedSequenceNo();
 
       String startPosStr = startPosRetriever.getStartPosition();
-      if (StringUtil.isEmpty(startPosStr)) {
+      if (JNXStringUtil.isEmpty(startPosStr)) {
         T result = callback.start();
         result = callback.end(result);
         return result;
@@ -1785,7 +1780,7 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
    *         one if it has not been resorted
    */
   public Optional<Direction> getCurrentSortDirection() {
-    short collation = getCollation();
+    int collation = getCollation();
     if (collation == 0) {
       return Optional.empty();
     }
@@ -1798,17 +1793,15 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
    * 
    * @return collation
    */
-  private short getCollation() {
+  private int getCollation() {
     checkDisposed();
 
-    ShortByReference retCollationNum = new ShortByReference();
+    WordByReference retCollationNum = new WordByReference();
 
-    short result =
-        LockUtil.lockHandle(getAllocations().getCollectionHandle(), (hCollectionByVal) -> {
-          return NotesCAPI.get().NIFGetCollation(hCollectionByVal, retCollationNum);
-        });
+    LockUtil.lockHandle(getAllocations().getCollectionHandle(),
+        (hCollectionByVal) -> NotesCAPI.get().NIFGetCollation(hCollectionByVal, retCollationNum)
+    ).orElseThrow();
 
-    NotesErrorUtils.checkResult(result);
     return retCollationNum.getValue();
   }
 
@@ -2183,7 +2176,6 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
     final NIFFindByKeyContextStruct ctx = NIFFindByKeyContextStruct.newInstance();
 
     final boolean convertStringsLazily = true;
-    final boolean convertNotesTimeDateToCalendar = false;
 
     final Set<ReadMask> returnMaskToUse = EnumSet.copyOf(returnMask);
     // make sure every read entry looks the same (collectionstats might otherwise add data at
@@ -2207,8 +2199,8 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
           NotesViewLookupResultData viewData = NotesLookupResultBufferDecoder
               .decodeCollectionLookupResultBuffer(JNADominoCollection.this,
                   summaryBuffer,
-                  0, ctx1.EntriesThisChunk & 0xffff, returnMaskToUse, (short) 0, null,
-                  0, null, convertStringsLazily, convertNotesTimeDateToCalendar, null);
+                  0, ctx1.EntriesThisChunk & 0xffff, returnMaskToUse, word(0), null,
+                  0, null, convertStringsLazily, null);
 
           for (JNACollectionEntry currEntry : viewData.getEntries()) {
             Action action = callback.entryRead(viewCallbackObj, currEntry);
@@ -2229,43 +2221,39 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
     try {
       keyBuffer = NotesSearchKeyEncoder.encodeKeys(keys);
     } catch (Throwable e) {
-      throw new DominoException(0,
+      throw new DominoException(TypedConstants.NOERROR,
           MessageFormat.format("Could not encode search keys: {0}", Arrays.toString(keys)), e);
     }
 
-    final NotesCollectionPositionStruct retIndexPos = NotesCollectionPositionStruct.newInstance(); // null;
-                                                                                                   // //
-                                                                                                   // NotesCollectionPositionStruct.newInstance();
+    final NotesCollectionPositionStruct retIndexPos = NotesCollectionPositionStruct.newInstance();
     final IntByReference retNumMatches = new IntByReference();
-    final ShortByReference retSignalFlags = new ShortByReference();
+    final WordByReference retSignalFlags = new WordByReference();
     final IntByReference retSequence = new IntByReference();
 
     final int findFlagsAsInt = FindFlag.toBitMaskInt(findFlags) | 0x2000; // => AND_READ_MATCHES
 
     final DHANDLE.ByReference rethBuffer = DHANDLE.newInstanceByReference();
 
-    short result =
-        LockUtil.lockHandle(getAllocations().getCollectionHandle(), (hCollectionByVal) -> {
-          return NotesCAPI.get().NIFFindByKeyExtended4(hCollectionByVal,
+    STATUS result =
+        LockUtil.lockHandle(getAllocations().getCollectionHandle(), (hCollectionByVal) ->
+          NotesCAPI.get().NIFFindByKeyExtended4(hCollectionByVal,
               keyBuffer, findFlagsAsInt,
               returnMaskToUseAsInt, null,
               retIndexPos, retNumMatches, retSignalFlags,
               rethBuffer,
-              retSequence, nifCallback, ctx, 0);
-        });
+              retSequence, nifCallback, ctx, 0)
+        );
 
     if (invocationEx[0] != null) {
       // special case for JUnit testcases
       if (invocationEx[0] instanceof AssertionError) {
         throw (AssertionError) invocationEx[0];
       }
-      throw new DominoException(0, "Error in view lookup", invocationEx[0]);
+      throw new DominoException(TypedConstants.NOERROR, "Error in view lookup", invocationEx[0]);
     }
 
-    if (result != INotesErrorConstants.ERR_CANCEL) {
-      if ((result & NotesConstants.ERR_MASK) != 1028) { // no data found
-        NotesErrorUtils.checkResult(result);
-      }
+    if (result.getMaskedValue() != INotesErrorConstants.ERR_CANCEL) {
+      result.throwIfNot(ERR_NOT_FOUND);
     } else {
       return null;
     }
@@ -2342,7 +2330,7 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
       }
 
       final String catPos = catLkResult.getPosition();
-      if (StringUtil.isEmpty(catPos)) {
+      if (JNXStringUtil.isEmpty(catPos)) {
         // category not found
         T result = callback.start();
         result = callback.end(result);
@@ -2509,13 +2497,13 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
     checkDisposed();
 
     NotesCollectionPositionStruct foundPos = NotesCollectionPositionStruct.newInstance();
-    short result = LockUtil.lockHandle(getAllocations().getCollectionHandle(), (hColByVal) -> {
+    STATUS result = LockUtil.lockHandle(getAllocations().getCollectionHandle(), (hColByVal) -> {
       return NotesCAPI.get().NIFLocateNote(hColByVal, foundPos, noteId);
     });
-    if ((result & NotesConstants.ERR_MASK) == 1028) {
+    if (result.getMaskedValue() == ERR_NOT_FOUND) {
       return ""; //$NON-NLS-1$
     }
-    NotesErrorUtils.checkResult(result);
+    result.orElseThrow();
     return foundPos.toPosString();
   }
   
@@ -2729,7 +2717,7 @@ public class JNADominoCollection extends BaseJNAAPIObject<JNADominoCollectionAll
     public Action entryRead(Set<String> result,
         CollectionEntry entryData) {
       String colValue = entryData.get(m_columnName, String.class, ""); //$NON-NLS-1$
-      if (!StringUtil.isEmpty(colValue)) {
+      if (!JNXStringUtil.isEmpty(colValue)) {
         result.add(colValue);
       }
       return Action.Continue;

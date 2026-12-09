@@ -16,6 +16,7 @@
  */
 package com.hcl.domino.jna.internal.adminp;
 
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -24,7 +25,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import com.hcl.domino.DominoException;
-import com.hcl.domino.commons.util.NotesErrorUtils;
+import com.hcl.domino.commons.data.types.WordImpl;
 import com.hcl.domino.data.Database;
 import com.hcl.domino.data.Item;
 import com.hcl.domino.data.Item.ItemFlag;
@@ -32,6 +33,7 @@ import com.hcl.domino.data.ItemDataType;
 import com.hcl.domino.jna.data.JNADatabase;
 import com.hcl.domino.jna.data.JNADocument;
 import com.hcl.domino.jna.data.JNAItem;
+import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.DisposableMemory;
 import com.hcl.domino.jna.internal.JNANotesConstants;
 import com.hcl.domino.jna.internal.LMBCSStringList;
@@ -42,8 +44,7 @@ import com.hcl.domino.jna.internal.gc.handles.DHANDLE;
 import com.hcl.domino.jna.internal.gc.handles.LockUtil;
 import com.hcl.domino.jna.internal.structs.NotesAdminpRequestProfileStruct;
 import com.sun.jna.Memory;
-import com.sun.jna.Native;
-import com.sun.jna.ptr.ShortByReference;
+import com.sun.jna.ptr.PointerByReference;
 
 /**
  * Helper class for AdministrationProcess request creation
@@ -126,14 +127,13 @@ public class AdminpRequestProfileEntries {
 			if (currJNAItem.getType() == ItemDataType.TYPE_TEXT_LIST) {
 				//for lists, we create our own private copy that are not disposed with the together document
 				DHANDLE.ByReference rethList = DHANDLE.newInstanceByReference();
-				ShortByReference retListSize = new ShortByReference();
-				Memory retpList = new Memory(Native.POINTER_SIZE);
+				WordByReference retListSize = new WordByReference();
+				PointerByReference retpList = new PointerByReference();
 				
-				short result = NotesCAPI.get().ListAllocate((short) 0, 
-						(short) 0,
-						1, rethList, retpList, retListSize);
-
-				NotesErrorUtils.checkResult(result);
+				NotesCAPI.get().ListAllocate(WordImpl.ZERO, 
+				    WordImpl.ZERO,
+						1, rethList, retpList, retListSize)
+				  .orElseThrow();
 
 				List<String> strValues = m_adminReqProfileDoc.getAsList(currItemName, String.class, Collections.emptyList());
 				
@@ -150,9 +150,8 @@ public class AdminpRequestProfileEntries {
 
 		        char textSize = currStrMem==null ? 0 : (char) currStrMem.size();
 
-						short localResult = NotesCAPI.get().ListAddEntry(hListByVal, 1, retListSize, (char) l, currStrMem,
-						    textSize);
-						NotesErrorUtils.checkResult(localResult);
+						NotesCAPI.get().ListAddEntry(hListByVal, 1, retListSize, word(l), currStrMem,
+						    word(textSize)).orElseThrow();
 					}
 					
 					byte[] lmbcsListHandleAsArray = rethList.getPointer().getByteArray(0, rethList.size());

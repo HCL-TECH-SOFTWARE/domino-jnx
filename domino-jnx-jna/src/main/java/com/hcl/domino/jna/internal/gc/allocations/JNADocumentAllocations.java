@@ -18,16 +18,13 @@ package com.hcl.domino.jna.internal.gc.allocations;
 
 import java.lang.ref.ReferenceQueue;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.TreeMap;
-
+import java.util.concurrent.ConcurrentSkipListMap;
 import com.hcl.domino.DominoException;
 import com.hcl.domino.commons.gc.APIObjectAllocations;
 import com.hcl.domino.commons.gc.IAPIObject;
 import com.hcl.domino.commons.gc.IGCDominoClient;
-import com.hcl.domino.commons.util.NotesErrorUtils;
 import com.hcl.domino.jna.data.JNADocument;
 import com.hcl.domino.jna.internal.capi.NotesCAPI;
 import com.hcl.domino.jna.internal.gc.handles.DHANDLE;
@@ -47,7 +44,7 @@ public class JNADocumentAllocations extends APIObjectAllocations<JNADocument> {
 			JNADocument referent, ReferenceQueue<? super IAPIObject> q) {
 
 		super(parentDominoClient, parentAllocations, referent, q);
-		m_pendingRichtextWriter = Collections.synchronizedMap(new TreeMap<>(String.CASE_INSENSITIVE_ORDER));
+		m_pendingRichtextWriter = new ConcurrentSkipListMap<>(String.CASE_INSENSITIVE_ORDER);
 	}
 
 	@Override
@@ -64,8 +61,7 @@ public class JNADocumentAllocations extends APIObjectAllocations<JNADocument> {
 		if (m_noteHandle!=null && !m_noteHandle.isDisposed()) {
 			LockUtil.lockHandle(m_noteHandle, (handleByVal) -> {
 				if (!m_noRecycle) {
-					short result = NotesCAPI.get().NSFNoteClose(handleByVal);
-					NotesErrorUtils.checkResult(result);
+					NotesCAPI.get().NSFNoteClose(handleByVal).orElseThrow();
 				}
 				m_noteHandle = null;
 				return 0;

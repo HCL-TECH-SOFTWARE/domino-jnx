@@ -16,16 +16,14 @@
  */
 package com.hcl.domino.jna.naming;
 
-import static com.hcl.domino.commons.util.NotesErrorUtils.checkResult;
-
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
 import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.Set;
-
 import com.hcl.domino.commons.errors.INotesErrorConstants;
-import com.hcl.domino.commons.util.NotesErrorUtils;
-import com.hcl.domino.commons.util.StringUtil;
+import com.hcl.domino.data.types.WORD;
 import com.hcl.domino.jna.JNADominoClient;
+import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.DisposableMemory;
 import com.hcl.domino.jna.internal.Mem;
 import com.hcl.domino.jna.internal.NotesStringUtils;
@@ -36,6 +34,7 @@ import com.hcl.domino.jna.internal.gc.handles.LockUtil;
 import com.hcl.domino.misc.NotesConstants;
 import com.hcl.domino.naming.UserDirectory;
 import com.hcl.domino.naming.UserDirectoryQuery;
+import com.hcl.domino.util.JNXStringUtil;
 import com.sun.jna.Memory;
 import com.sun.jna.Pointer;
 import com.sun.jna.ptr.ShortByReference;
@@ -57,7 +56,7 @@ public class JNAUserDirectory implements UserDirectory {
 
 	@Override
 	public Optional<String> getPrimaryDirectoryPath() {
-	  if (StringUtil.isEmpty(serverName)) {
+	  if (JNXStringUtil.isEmpty(serverName)) {
 	    synchronized (JNAUserDirectory.class) {
 	      if (localEnvPrimaryDirectoryPath!=null) {
 	        //return cached path for local environment if possible
@@ -67,32 +66,29 @@ public class JNAUserDirectory implements UserDirectory {
 	  }
 	  
     final INotesCAPI capi = NotesCAPI.get();
-    final ShortByReference wEntryLen = new ShortByReference();
-    final ShortByReference wCount = new ShortByReference();
+    final WordByReference wEntryLen = new WordByReference();
+    final WordByReference wCount = new WordByReference();
     final DHANDLE.ByReference hReturn = DHANDLE.newInstanceByReference();
     
     try {
       try(DisposableMemory chPrimaryNamePtr = new DisposableMemory(NotesConstants.MAXPATH + 1)) {
         final Memory serverNameMem = NotesStringUtils.toLMBCS(serverName, true);
-        final short status = capi.NAMEGetAddressBooks(serverNameMem, NotesConstants.NAME_GET_AB_FIRSTONLY, wCount, wEntryLen, hReturn);
-        NotesErrorUtils.checkResult(status);
+        capi.NAMEGetAddressBooks(serverNameMem, word(NotesConstants.NAME_GET_AB_FIRSTONLY), wCount, wEntryLen, hReturn)
+          .orElseThrow();
 
         if (wCount.getValue() != 0) {
           LockUtil.lockHandle(hReturn, (hReturnByVal) -> {
             return Mem.OSLockObject(hReturnByVal, (pszReturn) -> {
-              short status2 = capi.OSPathNetParse(pszReturn, null,
-                  null, chPrimaryNamePtr);
-              NotesErrorUtils.checkResult(status2);
+              capi.OSPathNetParse(pszReturn, null,
+                  null, chPrimaryNamePtr).orElseThrow();
 
-              final short wNameLen = capi.Cstrlen(chPrimaryNamePtr);
-              final ShortByReference wTypePos = new ShortByReference();
-              wTypePos.setValue(wNameLen);
+              final WORD wNameLen = capi.Cstrlen(chPrimaryNamePtr);
+              final WordByReference wTypePos = new WordByReference();
+              wTypePos.setValue(wNameLen.getValue());
 
-              status2 =
-                  capi.OSPathFileType(chPrimaryNamePtr, wTypePos);
-              NotesErrorUtils.checkResult(status2);
+              capi.OSPathFileType(chPrimaryNamePtr, wTypePos).orElseThrow();
 
-              if (wNameLen == wTypePos.getValue()) {
+              if ((short)wNameLen.getValue() == wTypePos.getValue()) {
                 /* no file type specified */
                 Memory dbTypeMem = NotesStringUtils.toLMBCS(NotesConstants.DBTYPE, true);
                 capi.Cstrncat(chPrimaryNamePtr, dbTypeMem,
@@ -107,8 +103,8 @@ public class JNAUserDirectory implements UserDirectory {
           final int strlen = NotesStringUtils.getNullTerminatedLength(chPrimaryNamePtr);
           String path = NotesStringUtils.fromLMBCS(chPrimaryNamePtr, strlen);
           
-          if (!StringUtil.isEmpty(path)) {
-            if (StringUtil.isEmpty(serverName)) {
+          if (!JNXStringUtil.isEmpty(path)) {
+            if (JNXStringUtil.isEmpty(serverName)) {
               //cache path for local environment
               synchronized (JNAUserDirectory.class) {
                 localEnvPrimaryDirectoryPath = path;
@@ -122,10 +118,9 @@ public class JNAUserDirectory implements UserDirectory {
       }
     } finally {
       if (!hReturn.isNull()) {
-        final short result = LockUtil.lockHandle(hReturn, (hReturnByVal) -> {
-          return Mem.OSMemFree(hReturnByVal);
+        LockUtil.lockHandle(hReturn, (hReturnByVal) -> {
+          return Mem.OSMemFree(hReturnByVal).orElseThrow();
         });
-        NotesErrorUtils.checkResult(result);
       }
     }
 	}
@@ -133,17 +128,17 @@ public class JNAUserDirectory implements UserDirectory {
 	@Override
 	public Set<String> getDirectoryPaths() {
 		Memory server = NotesStringUtils.toLMBCS(serverName, true);
-		ShortByReference returnCount = new ShortByReference();
-		ShortByReference returnLength = new ShortByReference();
+		WordByReference returnCount = new WordByReference();
+		WordByReference returnLength = new WordByReference();
 		
 		DHANDLE.ByReference hReturn = DHANDLE.newInstanceByReference();
-		checkResult(NotesCAPI.get().NAMEGetAddressBooks(
+		NotesCAPI.get().NAMEGetAddressBooks(
 			server,
-			(short)0,
+			word(0),
 			returnCount,
 			returnLength,
 			hReturn
-		));
+		);
 		
 		return LockUtil.lockHandle(hReturn, hReturnByVal -> {
       int count = returnCount.getValue();
@@ -154,7 +149,7 @@ public class JNAUserDirectory implements UserDirectory {
 				for(int i = 0; i < count; i++) {
 					int strlen = NotesStringUtils.getNullTerminatedLength(strPtr);
 					String path = NotesStringUtils.fromLMBCS(strPtr, strlen);
-					if(StringUtil.isNotEmpty(path)) {
+					if(JNXStringUtil.isNotEmpty(path)) {
 						result.add(path);
 					}
 					

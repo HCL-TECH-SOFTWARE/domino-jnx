@@ -62,10 +62,11 @@ import com.hcl.domino.commons.dxl.DxlExporterLogImpl;
 import com.hcl.domino.commons.gc.APIObjectAllocations;
 import com.hcl.domino.commons.gc.IAPIObject;
 import com.hcl.domino.commons.gc.IGCDominoClient;
-import com.hcl.domino.commons.util.NotesErrorUtils;
+import com.hcl.domino.commons.util.DominoUtils;
 import com.hcl.domino.data.Database;
 import com.hcl.domino.data.Document;
 import com.hcl.domino.data.IDTable;
+import com.hcl.domino.data.types.STATUS;
 import com.hcl.domino.dxl.DxlExporter;
 import com.hcl.domino.dxl.DxlExporterLog;
 import com.hcl.domino.exception.DxlExportException;
@@ -76,7 +77,6 @@ import com.hcl.domino.jna.internal.gc.allocations.JNADxlExporterAllocations;
 import com.hcl.domino.jna.internal.gc.handles.DHANDLE;
 import com.hcl.domino.jna.internal.gc.handles.HANDLE;
 import com.hcl.domino.jna.internal.gc.handles.LockUtil;
-import com.hcl.domino.jna.utils.JNADominoUtils;
 import com.hcl.domino.misc.DominoEnumUtil;
 import com.hcl.domino.misc.INumberEnum;
 import com.sun.jna.Pointer;
@@ -113,11 +113,10 @@ public class JNADxlExporter extends
       };
 
       int exporterHandler = getAllocations().getDxlExporterHandle();
-      short result = AccessController.doPrivileged((PrivilegedAction<Short>) () -> {
+      AccessController.doPrivileged((PrivilegedAction<STATUS>) () -> {
         return NotesCAPI.get().DXLExportNote(exporterHandler, func, handle, (Pointer) null);
-      });
+      }).orElseThrow();
 
-      NotesErrorUtils.checkResult(result);
       checkError();
 
       return null;
@@ -152,9 +151,8 @@ public class JNADxlExporter extends
             }
           };
 
-          short result = NotesCAPI.get().DXLExportIDTable(getAllocations().getDxlExporterHandle(),
-              func, hDB, hTable, null);
-          NotesErrorUtils.checkResult(result);
+          NotesCAPI.get().DXLExportIDTable(getAllocations().getDxlExporterHandle(),
+              func, hDB, hTable, null).orElseThrow();
           checkError();
 
           return null;
@@ -178,9 +176,8 @@ public class JNADxlExporter extends
         }
       };
 
-      short result = NotesCAPI.get().DXLExportDatabase(getAllocations().getDxlExporterHandle(),
-          func, handle, null);
-      NotesErrorUtils.checkResult(result);
+      NotesCAPI.get().DXLExportDatabase(getAllocations().getDxlExporterHandle(),
+          func, handle, null).orElseThrow();
       checkError();
 
       return null;
@@ -204,9 +201,8 @@ public class JNADxlExporter extends
         }
       };
 
-      short result =
-          NotesCAPI.get().DXLExportACL(getAllocations().getDxlExporterHandle(), func, handle, null);
-      NotesErrorUtils.checkResult(result);
+      NotesCAPI.get().DXLExportACL(getAllocations().getDxlExporterHandle(), func, handle, null)
+        .orElseThrow();
       checkError();
       return null;
     });
@@ -513,7 +509,7 @@ public class JNADxlExporter extends
     if (exportErrorWasLogged()) {
       String xml = getDxlExportResultLog();
       try {
-        org.w3c.dom.Document xmlDoc = JNADominoUtils.parseXml(xml);
+        org.w3c.dom.Document xmlDoc = DominoUtils.parseXml(xml);
         DxlExporterLogImpl.DXLErrorImpl error;
         {
           NodeList errorNodes = xmlDoc.getElementsByTagName("error"); //$NON-NLS-1$

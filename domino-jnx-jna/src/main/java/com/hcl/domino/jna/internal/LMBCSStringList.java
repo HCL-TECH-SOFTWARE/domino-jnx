@@ -16,6 +16,7 @@
  */
 package com.hcl.domino.jna.internal;
 
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
 import java.lang.ref.ReferenceQueue;
 import java.text.MessageFormat;
 import java.util.ArrayList;
@@ -25,18 +26,18 @@ import java.util.Iterator;
 import java.util.List;
 
 import com.hcl.domino.DominoException;
+import com.hcl.domino.commons.data.types.WordImpl;
 import com.hcl.domino.commons.gc.APIObjectAllocations;
 import com.hcl.domino.commons.gc.IAPIObject;
 import com.hcl.domino.commons.gc.IGCDominoClient;
-import com.hcl.domino.commons.util.NotesErrorUtils;
 import com.hcl.domino.jna.BaseJNAAPIObject;
 import com.hcl.domino.jna.JNADominoProcess;
+import com.hcl.domino.jna.data.types.WordByReference;
 import com.hcl.domino.jna.internal.capi.NotesCAPI;
 import com.hcl.domino.jna.internal.gc.allocations.LMBCSStringListAllocations;
 import com.hcl.domino.jna.internal.gc.handles.DHANDLE;
 import com.hcl.domino.jna.internal.gc.handles.LockUtil;
 import com.sun.jna.Memory;
-import com.sun.jna.ptr.ShortByReference;
 
 /**
  * A textlist implementation that stores the values as LMBCS encoded strings
@@ -92,16 +93,12 @@ public class LMBCSStringList extends BaseJNAAPIObject<LMBCSStringListAllocations
 	private void allocate() {
 		JNADominoProcess.checkThreadEnabledForDomino();
 		
-		short result;
-		
 		DHANDLE.ByReference rethList = DHANDLE.newInstanceByReference();
-		ShortByReference retListSize = new ShortByReference();
+		WordByReference retListSize = new WordByReference();
 
-		result = NotesCAPI.get().ListAllocate((short) 0, 
-				(short) 0,
-				m_prefixDataType ? 1 : 0, rethList, null, retListSize);
-		
-		NotesErrorUtils.checkResult(result);
+		NotesCAPI.get().ListAllocate(WordImpl.ZERO, 
+		    WordImpl.ZERO,
+				m_prefixDataType ? 1 : 0, rethList, null, retListSize).orElseThrow();
 
 		LMBCSStringListAllocations allocations = getAllocations();
 		allocations.setListHandle(rethList);
@@ -124,12 +121,11 @@ public class LMBCSStringList extends BaseJNAAPIObject<LMBCSStringListAllocations
 		LMBCSStringListAllocations allocations = getAllocations();
 		allocations.checkDisposed();
 		
-		ShortByReference retListSize = new ShortByReference();
+		WordByReference retListSize = new WordByReference();
 		
-		short result = LockUtil.lockHandle(allocations.getListHandle(), (handleByVal) -> {
-			return NotesCAPI.get().ListRemoveAllEntries(handleByVal, m_prefixDataType ? 1 : 0, retListSize);
+		LockUtil.lockHandle(allocations.getListHandle(), (handleByVal) -> {
+			return NotesCAPI.get().ListRemoveAllEntries(handleByVal, m_prefixDataType ? 1 : 0, retListSize).orElseThrow();
 		});
-		NotesErrorUtils.checkResult(result);
 		
 		m_listSizeBytes = retListSize.getValue() & 0xffff;
 		m_values.clear();
@@ -161,8 +157,8 @@ public class LMBCSStringList extends BaseJNAAPIObject<LMBCSStringListAllocations
 			throw new IllegalArgumentException(MessageFormat.format("String list size must fit in a WORD ({0}>65535)", m_values.size()));
 		}
 		
-		ShortByReference retListSize = new ShortByReference();
-		retListSize.setValue((short) (m_listSizeBytes & 0xffff));
+		WordByReference retListSize = new WordByReference();
+		retListSize.setValue((char)m_listSizeBytes);
 
 		LockUtil.lockHandle(allocations.getListHandle(), (handleByVal) -> {
 			for (int i=0; i<newValues.size(); i++) {
@@ -175,13 +171,12 @@ public class LMBCSStringList extends BaseJNAAPIObject<LMBCSStringListAllocations
 
         char textSize = currStrMem==null ? 0 : (char) currStrMem.size();
 
-				short result = NotesCAPI.get().ListAddEntry(handleByVal,
+				NotesCAPI.get().ListAddEntry(handleByVal,
 				    m_prefixDataType ? 1 : 0,
 				        retListSize,
-				        (char) i,
+				        word(i),
 				        currStrMem,
-				        textSize);
-				NotesErrorUtils.checkResult(result);
+				        word(textSize)).orElseThrow();
 			}
 			return 0;
 		});

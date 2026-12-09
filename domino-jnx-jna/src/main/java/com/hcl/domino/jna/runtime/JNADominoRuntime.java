@@ -16,13 +16,13 @@
  */
 package com.hcl.domino.jna.runtime;
 
+import static com.hcl.domino.commons.data.types.JNXTypeUtil.word;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Collection;
 import java.util.Optional;
-
+import com.hcl.domino.commons.data.types.TypedConstants;
 import com.hcl.domino.commons.util.NotesErrorUtils;
-import com.hcl.domino.commons.util.StringUtil;
 import com.hcl.domino.jna.JNADominoClient;
 import com.hcl.domino.jna.internal.DisposableMemory;
 import com.hcl.domino.jna.internal.NotesStringUtils;
@@ -31,6 +31,7 @@ import com.hcl.domino.misc.DominoEnumUtil;
 import com.hcl.domino.misc.NotesConstants;
 import com.hcl.domino.runtime.DominoRuntime;
 import com.hcl.domino.runtime.NSDMode;
+import com.hcl.domino.util.JNXStringUtil;
 import com.sun.jna.Memory;
 
 public class JNADominoRuntime implements DominoRuntime {
@@ -50,7 +51,7 @@ public class JNADominoRuntime implements DominoRuntime {
 			NotesCAPI.get().OSGetDataDirectory(retPathName);
 			NotesCAPI.get().OSPathAddTrailingPathSep(retPathName);
 			String pathAsStr = NotesStringUtils.fromLMBCS(retPathName, -1);
-			if(StringUtil.isNotEmpty(pathAsStr)) {
+			if(JNXStringUtil.isNotEmpty(pathAsStr)) {
 				return Optional.of(Paths.get(pathAsStr));
 			} else {
 				return Optional.empty();
@@ -63,7 +64,7 @@ public class JNADominoRuntime implements DominoRuntime {
 		try(DisposableMemory retPathName = new DisposableMemory(NotesConstants.MAXPATH)) {
 			NotesCAPI.get().OSGetExecutableDirectory(retPathName);
 			String pathAsStr = NotesStringUtils.fromLMBCS(retPathName, -1);
-			if(StringUtil.isNotEmpty(pathAsStr)) {
+			if(JNXStringUtil.isNotEmpty(pathAsStr)) {
 				return Optional.of(Paths.get(pathAsStr));
 			} else {
 				return Optional.empty();
@@ -76,7 +77,7 @@ public class JNADominoRuntime implements DominoRuntime {
 		try(DisposableMemory retPathName = new DisposableMemory(NotesConstants.MAXPATH)) {
 			NotesCAPI.get().OSGetSystemTempDirectory(retPathName, NotesConstants.MAXPATH);
 			String pathAsStr = NotesStringUtils.fromLMBCS(retPathName, -1);
-			if(StringUtil.isNotEmpty(pathAsStr)) {
+			if(JNXStringUtil.isNotEmpty(pathAsStr)) {
 				return Optional.of(Paths.get(pathAsStr));
 			} else {
 				return Optional.empty();
@@ -90,7 +91,7 @@ public class JNADominoRuntime implements DominoRuntime {
 	    retPathName.setByte(0, (byte)0);
 			NotesCAPI.get().NIFGetViewRebuildDir(retPathName, NotesConstants.MAXPATH);
 			String pathAsStr = NotesStringUtils.fromLMBCS(retPathName, -1);
-			if(StringUtil.isNotEmpty(pathAsStr)) {
+			if(JNXStringUtil.isNotEmpty(pathAsStr)) {
 				return Optional.of(Paths.get(pathAsStr));
 			} else {
 				return Optional.empty();
@@ -104,7 +105,7 @@ public class JNADominoRuntime implements DominoRuntime {
       NotesCAPI.get().OSGetSharedDataDirectory(retPathName);
       NotesCAPI.get().OSPathAddTrailingPathSep(retPathName);
       String pathAsStr = NotesStringUtils.fromLMBCS(retPathName, -1);
-      if(StringUtil.isNotEmpty(pathAsStr)) {
+      if(JNXStringUtil.isNotEmpty(pathAsStr)) {
         return Optional.of(Paths.get(pathAsStr));
       } else {
         return Optional.empty();
@@ -131,7 +132,7 @@ public class JNADominoRuntime implements DominoRuntime {
 	public String getPropertyString(String propertyName) {
 		Memory variableNameMem = NotesStringUtils.toLMBCS(propertyName, true);
 		try(DisposableMemory rethValueBuffer = new DisposableMemory(NotesConstants.MAXENVVALUE)) {
-			short result = NotesCAPI.get().OSGetEnvironmentString(variableNameMem, rethValueBuffer, NotesConstants.MAXENVVALUE);
+			short result = NotesCAPI.get().OSGetEnvironmentString(variableNameMem, rethValueBuffer, TypedConstants.MAXENVVALUE);
 			if (result==1) {
 				String str = NotesStringUtils.fromLMBCS(rethValueBuffer, -1);
 				return str;
@@ -145,7 +146,7 @@ public class JNADominoRuntime implements DominoRuntime {
 	@Override
 	public int getPropertyInt(String propertyName) {
 		String value = getPropertyString(propertyName);
-		if (StringUtil.isEmpty(value)) {
+		if (JNXStringUtil.isEmpty(value)) {
 			return 0;
 		}
 		
@@ -164,7 +165,7 @@ public class JNADominoRuntime implements DominoRuntime {
 
 		Memory serverNameMem = NotesStringUtils.toLMBCS("", true); //$NON-NLS-1$
 		
-		short result = NotesCAPI.get().OSRunNSDExt(serverNameMem, modesBitmask);
+		short result = NotesCAPI.get().OSRunNSDExt(serverNameMem, word(modesBitmask));
 		NotesErrorUtils.checkResult(result);
 	}
 	
