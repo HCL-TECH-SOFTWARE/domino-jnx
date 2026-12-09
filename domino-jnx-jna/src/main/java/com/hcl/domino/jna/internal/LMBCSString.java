@@ -68,8 +68,7 @@ public class LMBCSString {
 				return false;
 			}
 			
-			boolean equal = Arrays.equals(m_data, ((LMBCSString)obj).m_data);
-			return equal;
+			return Arrays.equals(m_data, ((LMBCSString)obj).m_data);
 		}
 		return false;
 	}

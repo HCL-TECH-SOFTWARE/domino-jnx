@@ -19,8 +19,9 @@ package com.hcl.domino.jna.internal;
 import java.util.ArrayList;
 import java.util.List;
 
-import com.googlecode.concurrentlinkedhashmap.ConcurrentLinkedHashMap;
-import com.googlecode.concurrentlinkedhashmap.EntryWeigher;
+import com.github.benmanes.caffeine.cache.Cache;
+import com.github.benmanes.caffeine.cache.Caffeine;
+import com.github.benmanes.caffeine.cache.Weigher;
 
 /**
  * Abstract cache class that implements an LRU algorithm. Uses RW lock
@@ -31,27 +32,27 @@ import com.googlecode.concurrentlinkedhashmap.EntryWeigher;
  * @param <K> key type
  * @param <V> value type
  */
-public abstract class SizeLimitedLRUCache<K,V> {
-	private ConcurrentLinkedHashMap<K, V> m_cache;
+public abstract class SizeLimitedLRUCache<K, V> {
+	private final Cache<K, V> m_cache;
 	
 	public SizeLimitedLRUCache(int maxSizeUnits) {
-		EntryWeigher<K, V> customWeigher = (key, value) -> computeSize(key, value);
-		m_cache = new ConcurrentLinkedHashMap.Builder<K, V>()
-			    .maximumWeightedCapacity(maxSizeUnits)
-			    .weigher(customWeigher)
-			    .build();
+		Weigher<K, V> weigher = (key, value) -> computeSize(key, value);
+		m_cache = Caffeine.newBuilder()
+				.weigher(weigher)
+				.maximumWeight(maxSizeUnits)
+				.build();
 	}
 	
 	public List<K> getKeys() {
-		return new ArrayList<>(m_cache.keySet());
+		return new ArrayList<>(m_cache.asMap().keySet());
 	}
 	
 	public void clear() {
-		m_cache.clear();
+		m_cache.invalidateAll();
 	}
 	
 	public final long getCurrentCacheSizeInUnits() {
-		return m_cache.weightedSize();
+		return m_cache.asMap().size();
 	}
 
 	/**
@@ -70,7 +71,7 @@ public abstract class SizeLimitedLRUCache<K,V> {
 	 * @return value or null if not found
 	 */
 	public V get(K key) {
-		return m_cache.get(key);
+		return m_cache.getIfPresent(key);
 	}
 	
 	/**
@@ -80,7 +81,7 @@ public abstract class SizeLimitedLRUCache<K,V> {
 	 * @return true if value exists
 	 */
 	public boolean containsKey(K key) {
-		return m_cache.containsKey(key);
+		return m_cache.asMap().containsKey(key);
 	}
 	
 	/**
@@ -90,7 +91,7 @@ public abstract class SizeLimitedLRUCache<K,V> {
 	 * @return previously stored value or null
 	 */
 	public V remove(K key) {
-		return m_cache.remove(key);
+		return m_cache.asMap().remove(key);
 	}
 	
 	/**
@@ -105,7 +106,7 @@ public abstract class SizeLimitedLRUCache<K,V> {
 			return remove(key);
 		}
 		else {
-			return m_cache.put(key, newValue);
+			return m_cache.asMap().put(key, newValue);
 		}
 	}
 	

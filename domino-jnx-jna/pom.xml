@@ -32,9 +32,9 @@
       <version>${net.java.dev.jna-version}</version>
     </dependency>
     <dependency>
-      <groupId>com.googlecode.concurrentlinkedhashmap</groupId>
-      <artifactId>concurrentlinkedhashmap-lru</artifactId>
-      <version>${com.googlecode.concurrent.version}</version>
+      <groupId>com.github.ben-manes.caffeine</groupId>
+      <artifactId>caffeine</artifactId>
+      <version>${com.github.ben-manes.caffeine.version}</version>
     </dependency>
     <dependency>
       <groupId>org.eclipse.angus</groupId>

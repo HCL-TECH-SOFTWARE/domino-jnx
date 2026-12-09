@@ -97,8 +97,7 @@ public interface INotesCAPI extends Library {
 	STATUS NotesInitThread();
 	void NotesTermThread();
 
-	int OSTranslate32(short translateMode, Memory in, int inLength, Memory out, int outLength);
-	int OSTranslate32(short translateMode, Pointer in, int inLength, Memory out, int outLength);
+	int OSTranslate32(short translateMode, Pointer in, int inLength, Pointer out, int outLength);
 
 	WORD OSLoadString(int hModule, STATUS StringCode, Memory retBuffer, WORD BufferLength);
 	WORD OSLoadString(long hModule, STATUS StringCode, Memory retBuffer, WORD BufferLength);
