@@ -257,9 +257,8 @@ public class ViewFormatDecoder {
         ViewColumnFormat4 tempCol =
             MemoryStructureUtil.forStructure(ViewColumnFormat4.class, () -> tempBuf);
         if (tempCol.getSignature() != ViewFormatConstants.VIEW_COLUMN_FORMAT_SIGNATURE4) {
-          throw new IllegalStateException(
-              "Encountered unexpected signature when looking for VIEW_COLUMN_FORMAT4: 0x"
-                  + Integer.toHexString(tempCol.getSignature()));
+          // Corrupt data, likely from an old Designer; stop processing and return what we have
+          return result;
         }
 
         // Re-read with variable data
