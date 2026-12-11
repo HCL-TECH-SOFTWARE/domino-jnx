@@ -16,6 +16,7 @@
   <properties>
     <jar.finalName>${project.artifactId}-${project.version}</jar.finalName>
     <original.artifact.id>domino-jnx-xpages</original.artifact.id>
+    <skipNexusStagingDeployMojo>true</skipNexusStagingDeployMojo>
   </properties>
   <dependencies>
     <dependency>
@@ -127,6 +128,12 @@
             </configuration>
           </execution>
         </executions>
+      </plugin>
+      <plugin>
+        <artifactId>maven-deploy-plugin</artifactId>
+        <configuration>
+          <skip>true</skip>
+        </configuration>
       </plugin>
     </plugins>
   </build>
