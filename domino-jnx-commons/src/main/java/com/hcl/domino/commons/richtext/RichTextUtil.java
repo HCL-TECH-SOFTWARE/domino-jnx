@@ -277,18 +277,18 @@ public enum RichTextUtil {
     w.addRichTextRecord(RecordType.EVENT, (Consumer<CDEvent>) event -> {
       event.setEventType(EventId.LIBRARY);
       event.setActionType(libraryType);
-      event.setActionLength(paddedLength + paddedLength % 2);
+      event.setActionLength(paddedLength);
     });
 
     for (int i = 0; i < segCount; i++) {
       final int dataOffset = RichTextConstants.BLOBPART_SIZE_CAP * i;
       final short dataSize = (short) Math.min(paddedLength - dataOffset, RichTextConstants.BLOBPART_SIZE_CAP);
       final short segSize = (short) (dataSize + dataSize % 2);
-      final byte[] segData = Arrays.copyOfRange(bytes, dataOffset, dataOffset + dataSize);
+      final byte[] segData = Arrays.copyOfRange(bytes, dataOffset, dataOffset + segSize);
 
       w.addRichTextRecord(RecordType.BLOBPART, (Consumer<CDBlobPart>) (part) -> {
         part.setOwnerSig(RichTextConstants.SIG_CD_EVENT);
-        part.setLength(dataSize);
+        part.setLength(segSize);
         part.setBlobMax(RichTextConstants.BLOBPART_SIZE_CAP);
         part.setBlobPartData(segData);
       });
